@@ -42,7 +42,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -62,8 +62,11 @@ lint-py: ## Lint Python (ruff check, ruff format --check, ty)
 	cd $(DETECTOR) && uv run --locked ruff format --check .
 	cd $(DETECTOR) && uv run --locked ty check
 
-test-py: ## Run Python tests
+test-py: ## Run Python unit tests
 	cd $(DETECTOR) && uv run --locked pytest
+
+test-integration: ## Run the detector's integration tests against TimescaleDB in Docker (testcontainers)
+	cd $(DETECTOR) && uv run --locked pytest -m integration
 
 lint-proto: $(BUF) ## Lint and format-check the protobuf schema (buf)
 	$(BUF) lint

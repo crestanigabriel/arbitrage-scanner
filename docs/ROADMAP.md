@@ -214,7 +214,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] Found while verifying:
   - [x] A stopped detector leaves its open opportunities open in the table, and the next run's tracker knows nothing of them. A detector that starts now closes them at their `last_seen_at`, with `close_reason = 'detector_stopped'`.
   - [x] The tracker emits an event on a new peak, not on every observation, so a stored open opportunity's `last_seen_at` and `observations` lag. Shutdown writes the open opportunities' current state, so `detector_stopped` closes them at the right time.
-- [ ] Integration tests with testcontainers-python against a real Timescale container.
+- [x] Integration tests with testcontainers-python against a real Timescale container. `tests/integration/` starts the TimescaleDB and dbmate images that compose uses (read from `docker-compose.yml`), applies `deploy/migrations/`, and checks the hypertables and policies, the upsert lifecycle with exact decimals, that a closed opportunity is final, closing abandoned ones, COPY into both hypertables, a CHECK constraint, and rolling every migration back and applying it again. They are marked `integration`: `make test` leaves them out, `make test-integration` and a CI job run them.
 
 ### M7 — Observability
 - [ ] Prometheus scrapes both services.

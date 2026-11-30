@@ -82,7 +82,8 @@ error-on-warning = true
 testpaths = ["tests"]
 # Shared test helpers (fakes, builders, hypothesis strategies) are imported from tests/.
 pythonpath = ["tests"]
-addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
+# Integration tests need Docker: `make test-integration` runs them, `make test` leaves them out.
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib -m 'not integration'"
 markers = [
   "integration: needs real infrastructure (containers, network)",
 ]
