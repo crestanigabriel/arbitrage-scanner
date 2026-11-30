@@ -5,9 +5,10 @@ books of Kraken and Coinbase and publishes the top of each book (up to 100 level
 every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
 and depth, and **Grafana** shows the pipeline and the opportunities.
 
-> **Status:** M4 in progress: the detector's pure domain (VWAP, fees, staleness, opportunity
-> lifecycle). The Go ingestor streams Kraken and Coinbase books and trades to JetStream, with
-> Prometheus metrics and a container. See the [roadmap](docs/ROADMAP.md) for what comes next.
+> **Status:** M4: the Go ingestor streams Kraken and Coinbase books and trades to JetStream, with
+> a keepalive for quiet books, Prometheus metrics and a container. The detector's pure domain
+> (VWAP, fees, staleness, opportunity lifecycle) is done and tested. Next is M5, which wires it to
+> NATS. See the [roadmap](docs/ROADMAP.md).
 
 ## Prerequisites
 

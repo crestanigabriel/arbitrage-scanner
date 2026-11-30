@@ -69,7 +69,7 @@ Makefile       .github/workflows/ci.yml
 
 ## Milestones
 
-**Status:** M0–M3 done. M4 in progress.
+**Status:** M0–M4 done. M5 next.
 
 ### M0 — Foundations
 - Create the layout above, plus `.gitignore`, `.editorconfig`, README skeleton, and a `Makefile` with `.PHONY` targets `lint`, `test`, `up`, `down`, `gen` (kept compatible with the GNU Make 3.81 that ships with macOS; CI calls the same targets).
@@ -151,7 +151,7 @@ Makefile       .github/workflows/ci.yml
   - The `pipeline.Throttle` interface does not change. See the M4 amendment in ADR-001.
 - The domain has its own types (`Book`, `Level`, `Trade`) and never imports the generated Protobuf code. The mapping from Protobuf is the M5 adapter's job.
 - `BookStore` holds the latest book per (exchange, symbol); each new one replaces the old. A book older than the stored one (by `published_ts`) is ignored and reported, for the M5 out-of-order counter.
-- Keep the recent trades per book, for context in the opportunity records and as a sanity check.
+- Keep the recent trades per book. The last trade price of each leg goes into the opportunity as context.
 - Detection: for each pair of exchanges, check buying on A's asks and selling on B's bids.
   - Walk the book depth to get the VWAP for a configured notional. If the published levels don't cover the notional, report insufficient liquidity rather than guessing.
   - Subtract per-exchange taker fees.
@@ -168,9 +168,9 @@ Makefile       .github/workflows/ci.yml
   - Books from `md.book.>`, starting from the last message per subject so a restart has every book at once.
   - Trades from `md.trade.>`.
 - Composition root in `main.py`; pydantic-settings for config; structlog for JSON logs. Opportunities are logged until M6 stores them.
-- Detector config: the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives.
+- Detector config: the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives. Startup fails unless every exchange has a taker fee, because the domain refuses to assume zero.
 - Prometheus metrics:
-  - `books_received_total{exchange,symbol}`, `books_out_of_order_total` (from `sequence`)
+  - `books_received_total{exchange,symbol}`, `books_out_of_order_total` (by `published_ts`, as `BookStore.put` reports it: `sequence` restarts with the ingestor)
   - detection latency histogram
   - `opportunities_opened_total`
   - end-to-end lag (`now - exchange_ts`)
