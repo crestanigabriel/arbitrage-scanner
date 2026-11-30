@@ -51,7 +51,8 @@ services/detector/                 Python (uv, src layout, Python 3.13 via uv)
   src/detector/ports.py            Protocols: Clock, MarketFeed, OpportunitySink, Metrics
   src/detector/service.py          DetectorService: market events → domain → sink and metrics
   src/detector/config.py           Settings (pydantic-settings)
-  src/detector/adapters/           nats/ (Protobuf codec, JetStream feed), postgres/ (M6), log sink, Prometheus, clock
+  src/detector/adapters/           nats/ (Protobuf codec, JetStream feed), postgres/ (asyncpg repository), log sink, Prometheus, clock
+  src/detector/persistence/        rows, the batch writer, and the sinks that feed it (M6)
   src/detector/main.py             composition root
   src/arbscanner/                  generated Protobuf code (`make gen`)
   tests/{unit,integration}/
@@ -214,6 +215,8 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] Found while verifying:
   - [x] A stopped detector leaves its open opportunities open in the table, and the next run's tracker knows nothing of them. A detector that starts now closes them at their `last_seen_at`, with `close_reason = 'detector_stopped'`.
   - [x] The tracker emits an event on a new peak, not on every observation, so a stored open opportunity's `last_seen_at` and `observations` lag. Shutdown writes the open opportunities' current state, so `detector_stopped` closes them at the right time.
+- [x] [ADR-002](adr/0002-persistence.md) records the write model, sampling, failure policy, retention and precision.
+- [x] **Done when:** `make up` with the demo config fills `opportunities` (open rows, then closed with a `close_reason`), `spread_samples` (one row per pair per second) and `processing_stats` (every 10 s). Stopping `timescale` for a minute keeps detection running; once it is back the buffered rows land, with no gap in the samples and nothing dropped.
 - [x] Integration tests with testcontainers-python against a real Timescale container. `tests/integration/` starts the TimescaleDB and dbmate images that compose uses (read from `docker-compose.yml`), applies `deploy/migrations/`, and checks the hypertables and policies, the upsert lifecycle with exact decimals, that a closed opportunity is final, closing abandoned ones, COPY into both hypertables, a CHECK constraint, and rolling every migration back and applying it again. They are marked `integration`: `make test` leaves them out, `make test-integration` and a CI job run them.
 
 ### M7 — Observability

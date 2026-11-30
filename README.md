@@ -5,10 +5,11 @@ books of Kraken and Coinbase and publishes the top of each book (up to 100 level
 every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
 and depth, and **Grafana** shows the pipeline and the opportunities.
 
-> **Status:** M5: the whole pipeline runs. The Go ingestor streams Kraken and Coinbase books and
-> trades to JetStream. The Python detector reads them, prices each pair at VWAP after taker fees,
-> logs opportunity lifecycles and exports Prometheus metrics. Next is M6, which stores the
-> opportunities in TimescaleDB. See the [roadmap](docs/ROADMAP.md).
+> **Status:** M6: the whole pipeline runs and its output is stored. The Go ingestor streams Kraken
+> and Coinbase books and trades to JetStream. The Python detector reads them, prices each pair at
+> VWAP after taker fees, and stores opportunity lifecycles, per-second spread samples and
+> processing stats in TimescaleDB. Next is M7, the Grafana dashboards. See the
+> [roadmap](docs/ROADMAP.md).
 
 ## Prerequisites
 
@@ -24,7 +25,8 @@ the first time a target needs them (or all at once with `make tools`). `protoc-g
 ## Quickstart
 
 ```sh
-make lint test   # all linters and tests, same as CI
+make lint test   # all linters and unit tests, as CI runs them
+make test-integration   # against TimescaleDB in Docker, also in CI
 make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector
 make down        # stop it
 ```
@@ -52,6 +54,22 @@ for a demo:
 
 ```sh
 TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
+```
+
+The detector also stores everything in TimescaleDB (see [ADR-002](docs/adr/0002-persistence.md)):
+`opportunities` (one row per lifecycle, updated as it peaks and closes), `spread_samples` (every
+pair, once a second) and `processing_stats` (books and trades per 10 s). `make psql` opens a
+shell on it:
+
+```sql
+SELECT buy_exchange, sell_exchange, opened_at, closed_at - opened_at AS duration,
+       close_reason, peak_net_bps, quantity
+FROM opportunities ORDER BY opened_at DESC LIMIT 10;
+
+SELECT time_bucket('1 minute', time) AS minute, buy_exchange, sell_exchange,
+       avg(net_bps) AS avg_net_bps, max(net_bps) AS max_net_bps
+FROM spread_samples WHERE time > now() - interval '15 minutes'
+GROUP BY 1, 2, 3 ORDER BY 1 DESC;
 ```
 
 To run a service from source instead, start only its dependencies: NATS, and TimescaleDB with
@@ -121,12 +139,14 @@ shell or curl, so its healthcheck is the binary itself: `/ingestor healthcheck`.
 Like the ingestor, the detector reads environment variables and validates them at startup.
 `make run-detector` loads [`deploy/detector.env`](deploy/detector.env); variables set in your
 shell win, and `DETECTOR_ENV` selects another file. Compose reads the same file, and shell values
-of `TAKER_FEE_BPS`, `THRESHOLD_BPS` and `NOTIONAL` override it there too. A test checks that the
-file lists exactly these variables, and that compose's fallbacks match it.
+of `TAKER_FEE_BPS`, `THRESHOLD_BPS` and `NOTIONAL` override it there too; compose points
+`NATS_URL` and `DATABASE_URL` at its containers. A test checks that the file lists exactly these
+variables, and that compose's fallbacks match it.
 
 | Variable           | Default                 | Meaning                                                         |
 |--------------------|-------------------------|-----------------------------------------------------------------|
 | `NATS_URL`         | `nats://localhost:4222` | NATS server                                                     |
+| `DATABASE_URL`     | `postgres://arbscanner:arbscanner@localhost:5432/arbscanner?sslmode=disable` | TimescaleDB (`make up-deps` serves it). Detection carries on while it is down; rows are buffered |
 | `NOTIONAL`         | `10000`                 | Quote currency spent on the buy leg of every pair, walked through the book depth |
 | `THRESHOLD_BPS`    | `0`                     | Net spread after both taker fees from which a pair is an opportunity; may be negative |
 | `TAKER_FEE_BPS`    | none: required          | Taker fee per exchange, e.g. `kraken:40,coinbase:60`. It also lists the exchanges used; others are dropped |
@@ -147,6 +167,10 @@ file lists exactly these variables, and that compose's fallbacks match it.
 | `end_to_end_lag_seconds{kind,exchange}`                   | histogram | `now - exchange_ts` for books with a new update and for trades, delivered live |
 | `detection_duration_seconds`                              | histogram | Time to store one book, scan its symbol and update the opportunities |
 | `opportunities_opened_total{symbol,buy_exchange,sell_exchange}` | counter | Opportunities opened                                   |
+| `db_rows_written_total{table}`                            | counter   | Rows written to TimescaleDB                                |
+| `db_rows_dropped_total{table}`                            | counter   | Rows dropped unwritten because the table's write buffer (100,000 rows) was full |
+| `db_write_errors_total{table}`                            | counter   | Failed batch writes; their rows are kept and retried       |
+| `db_write_duration_seconds{table}`                        | histogram | Time to write one batch                                    |
 
 The image's healthcheck is `detector healthcheck`, which fetches `/metrics`.
 
@@ -173,7 +197,8 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 |-----------------|---------------------------------------------------------------------|
 | `help`          | List the targets (the default goal)                                 |
 | `lint`          | `lint-go` (golangci-lint), `lint-py` (ruff, ty), `lint-proto` (buf) |
-| `test`          | `test-go` (`go test -race`) + `test-py` (pytest)                    |
+| `test`          | `test-go` (`go test -race`) + `test-py` (pytest, unit tests)        |
+| `test-integration` | Detector integration tests against TimescaleDB in Docker (testcontainers) |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
 | `up-deps`       | Start NATS and TimescaleDB and apply migrations, for `make run-*`   |
