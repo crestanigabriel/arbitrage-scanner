@@ -1,3 +1,7 @@
+# LF in every checkout, as .editorconfig says, whatever core.autocrlf is set to. The shell
+# scripts, the git hook, the Makefile and the env files break on CRLF.
+* text=auto eol=lf
+
 # Output of `make gen`: collapsed in GitHub diffs and left out of language stats.
 services/ingestor/internal/gen/** linguist-generated=true
 services/detector/src/arbscanner/** linguist-generated=true
