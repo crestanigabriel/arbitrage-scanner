@@ -5,10 +5,10 @@ books of Kraken and Coinbase and publishes the top of each book (up to 100 level
 every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
 and depth, and **Grafana** shows the pipeline and the opportunities.
 
-> **Status:** M4: the Go ingestor streams Kraken and Coinbase books and trades to JetStream, with
-> a keepalive for quiet books, Prometheus metrics and a container. The detector's pure domain
-> (VWAP, fees, staleness, opportunity lifecycle) is done and tested. Next is M5, which wires it to
-> NATS. See the [roadmap](docs/ROADMAP.md).
+> **Status:** M5: the whole pipeline runs. The Go ingestor streams Kraken and Coinbase books and
+> trades to JetStream. The Python detector reads them, prices each pair at VWAP after taker fees,
+> logs opportunity lifecycles and exports Prometheus metrics. Next is M6, which stores the
+> opportunities in TimescaleDB. See the [roadmap](docs/ROADMAP.md).
 
 ## Prerequisites
 
@@ -25,7 +25,7 @@ the first time a target needs them (or all at once with `make tools`). `protoc-g
 
 ```sh
 make lint test   # all linters and tests, same as CI
-make up          # build and start the local stack: NATS with JetStream, and the ingestor
+make up          # build and start the local stack: NATS with JetStream, the ingestor, the detector
 make down        # stop it
 ```
 
@@ -38,12 +38,30 @@ curl localhost:8080/healthz    # "ok" while connected to NATS, 503 otherwise
 curl localhost:8080/metrics    # Prometheus metrics, listed below
 ```
 
-To run the ingestor from source instead, start only NATS. The container and a local run both
-listen on port 8080, so they can't run at the same time.
+The detector reads those subjects and logs each opportunity's lifecycle as JSON
+(`opportunity_opened`, `opportunity_updated`, `opportunity_closed`):
+
+```sh
+docker compose -f deploy/docker-compose.yml logs -f detector
+curl localhost:8081/metrics    # detector metrics, listed below
+```
+
+With real taker fees (40 bps on Kraken, 60 on Coinbase, at the lowest volume tier), a spread
+between them that pays is rare. To see the lifecycle at work, override the fees and the threshold
+for a demo:
+
+```sh
+TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
+```
+
+To run a service from source instead, start only NATS. A container and a local run of the same
+service share a port (8080 for the ingestor, 8081 for the detector), so they can't run at the
+same time.
 
 ```sh
 make up-nats
 make run-ingestor   # Ctrl-C stops it cleanly
+make run-detector   # in another terminal
 ```
 
 ### Ingestor configuration
@@ -98,6 +116,40 @@ container.
 `GET /healthz` answers 200 while the NATS connection is up and 503 otherwise. The image has no
 shell or curl, so its healthcheck is the binary itself: `/ingestor healthcheck`.
 
+### Detector configuration
+
+Like the ingestor, the detector reads environment variables and validates them at startup.
+`make run-detector` loads [`deploy/detector.env`](deploy/detector.env); variables set in your
+shell win, and `DETECTOR_ENV` selects another file. Compose reads the same file, and shell values
+of `TAKER_FEE_BPS`, `THRESHOLD_BPS` and `NOTIONAL` override it there too. A test checks that the
+file lists exactly these variables, and that compose's fallbacks match it.
+
+| Variable           | Default                 | Meaning                                                         |
+|--------------------|-------------------------|-----------------------------------------------------------------|
+| `NATS_URL`         | `nats://localhost:4222` | NATS server                                                     |
+| `NOTIONAL`         | `10000`                 | Quote currency spent on the buy leg of every pair, walked through the book depth |
+| `THRESHOLD_BPS`    | `0`                     | Net spread after both taker fees from which a pair is an opportunity; may be negative |
+| `TAKER_FEE_BPS`    | none: required          | Taker fee per exchange, e.g. `kraken:40,coinbase:60`. It also lists the exchanges used; others are dropped |
+| `MAX_STALENESS_MS` | `3000`                  | Oldest book still used, by its `published_ts` (three ingestor keepalives) |
+| `METRICS_PORT`     | `8081`                  | Port of `/metrics`                                              |
+| `LOG_LEVEL`        | `info`                  | `debug`, `info`, `warn` or `error`; logs are JSON on stderr      |
+
+### Detector metrics
+
+`GET /metrics` on `METRICS_PORT` serves these, plus the standard Python process metrics:
+
+| Metric                                                    | Type      | Meaning                                                    |
+|-----------------------------------------------------------|-----------|------------------------------------------------------------|
+| `books_received_total{exchange,symbol}`                   | counter   | Order books received                                       |
+| `books_out_of_order_total{exchange,symbol}`               | counter   | Books ignored because they were published before the stored one |
+| `trades_received_total{exchange,symbol}`                  | counter   | Trades received                                            |
+| `messages_dropped_total{kind,reason}`                     | counter   | Messages not used: `invalid`, or `unknown_exchange` (no taker fee) |
+| `end_to_end_lag_seconds{kind,exchange}`                   | histogram | `now - exchange_ts` for books with a new update and for trades, delivered live |
+| `detection_duration_seconds`                              | histogram | Time to store one book, scan its symbol and update the opportunities |
+| `opportunities_opened_total{symbol,buy_exchange,sell_exchange}` | counter | Opportunities opened                                   |
+
+The image's healthcheck is `detector healthcheck`, which fetches `/metrics`.
+
 ### Book benchmarks
 
 `go test -bench . ./internal/book` (in `services/ingestor`) runs the benchmarks on a book the
@@ -124,9 +176,10 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 | `test`          | `test-go` (`go test -race`) + `test-py` (pytest)                    |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
-| `up-nats`       | Start only NATS, for `make run-ingestor`                            |
+| `up-nats`       | Start only NATS, for `make run-ingestor` and `make run-detector`    |
 | `down`          | Stop the local stack                                                |
 | `run-ingestor`  | Run the ingestor locally with `deploy/ingestor.env` (needs `make up-nats`) |
+| `run-detector`  | Run the detector locally with `deploy/detector.env` (needs NATS and the ingestor) |
 | `gen`           | Regenerate Go and Python code from `proto/` (commit the result)     |
 | `breaking`      | `buf breaking` against `BREAKING_REF` (default `main`)              |
 | `tools`         | Install pinned tool binaries into `./bin`                           |
@@ -140,9 +193,9 @@ proto/               Protobuf contracts shared by both services (see ADR-001)
 services/ingestor/   Go module: exchange adapters → maintained books + trades → NATS
 services/detector/   Python (uv): consumes books and trades, detects and tracks opportunities
 fixtures/            test data shared across services (Protobuf golden files)
-deploy/              docker-compose (NATS, ingestor), ingestor.env and, later, migrations and observability config
+deploy/              docker-compose (NATS, ingestor, detector), their env files and, later, migrations and observability config
 docs/                roadmap, architecture principles, ADRs
-scripts/             repo tooling (commit message check, env file loader for `make run-ingestor`)
+scripts/             repo tooling (commit message check, env file loader for `make run-*`)
 .githooks/           git hooks, enabled with `make hooks`
 ```
 

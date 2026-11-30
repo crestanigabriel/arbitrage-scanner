@@ -106,6 +106,10 @@ Protobuf was chosen over the alternatives for these reasons:
   - A NATS restart drops a memory stream entirely, configuration included. The ingestor
     recreates the streams when JetStream reports that no stream took a message, then
     publishes again (amended in M3).
+  - The new stream numbers its messages from 1 again, so a consumer that resumes after the
+    last sequence it saw (as an ordered consumer does) waits for messages that never come.
+    The detector treats five seconds without a book (five keepalives) as a lost consumer and
+    subscribes again from the last message per subject (amended in M5).
   - `MD_TRADES` (`md.trade.>`, file storage) keeps trades for 10 minutes, with a 2 minute
     duplicate window for `Nats-Msg-Id`.
 

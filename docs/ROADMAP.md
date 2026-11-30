@@ -48,14 +48,17 @@ services/ingestor/                 Go module
   internal/httpserver/             /metrics and /healthz
 services/detector/                 Python (uv, src layout, Python 3.13 via uv)
   src/detector/domain/             pure logic: BookStore, VWAP, fees, Opportunity lifecycle
-  src/detector/ports.py            Protocols: Clock (M4), MarketFeed, Repository (M5)
-  src/detector/adapters/{nats,postgres}/
+  src/detector/ports.py            Protocols: Clock, MarketFeed, OpportunitySink, Metrics
+  src/detector/service.py          DetectorService: market events → domain → sink and metrics
+  src/detector/config.py           Settings (pydantic-settings)
+  src/detector/adapters/           nats/ (Protobuf codec, JetStream feed), postgres/ (M6), log sink, Prometheus, clock
   src/detector/main.py             composition root
   src/arbscanner/                  generated Protobuf code (`make gen`)
   tests/{unit,integration}/
 deploy/
   docker-compose.yml
   ingestor.env                     ingestor configuration (`make run-ingestor`, compose)
+  detector.env                     detector configuration (`make run-detector`, compose)
   migrations/                      plain SQL (dbmate)
   prometheus/  loki/  alloy/  grafana/{provisioning,dashboards}/
 fixtures/contracts/                Protobuf golden files read by both services' tests
@@ -76,7 +79,7 @@ Makefile       .github/workflows/ci.yml
 | M2 — Go ingestor, Kraken only | ✅ done |
 | M3 — Coinbase adapter, metrics, container | ✅ done |
 | M4 — Python detector: pure domain | ✅ done |
-| M5 — Detector wiring and end-to-end flow | ⏳ next |
+| M5 — Detector wiring and end-to-end flow | ⏳ in progress |
 | M6 — Persistence (TimescaleDB) | ⬜ todo |
 | M7 — Observability | ⬜ todo |
 | M8 — Record and replay | ⬜ todo |
@@ -178,18 +181,23 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] **Done when:** `make lint test` passes; every domain component is tested with injected fakes only; and `make up` shows an unchanged book still published about once a second (`books_published_total` rising while `updates_total` stalls).
 
 ### M5 — Detector wiring and end-to-end flow
-- [ ] `ports.py` Protocols, with a JetStream adapter (nats-py, asyncio) for `MarketFeed`:
-  - [ ] Books from `md.book.>`, starting from the last message per subject so a restart has every book at once.
-  - [ ] Trades from `md.trade.>`.
-- [ ] Composition root in `main.py`; pydantic-settings for config; structlog for JSON logs. Opportunities are logged until M6 stores them.
-- [ ] Detector config: the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives. Startup fails unless every exchange has a taker fee, because the domain refuses to assume zero.
-- [ ] Prometheus metrics:
-  - [ ] `books_received_total{exchange,symbol}`, `books_out_of_order_total` (by `published_ts`, as `BookStore.put` reports it: `sequence` restarts with the ingestor)
-  - [ ] detection latency histogram
-  - [ ] `opportunities_opened_total`
-  - [ ] end-to-end lag (`now - exchange_ts`)
-- [ ] Dockerfile (uv-based), added to compose.
-- [ ] **Done when:** `make up` streams live books and trades through Go → NATS → Python, and opportunities appear in the logs and in `opportunities_opened_total`.
+- [x] `ports.py` Protocols (`MarketFeed`, `OpportunitySink`, `Metrics`), with a JetStream adapter (nats-py, asyncio) for `MarketFeed`. The adapter maps Protobuf to domain types and drops invalid messages, counting them:
+  - [x] Books from `md.book.>`, starting from the last message per subject so a restart has every book at once.
+  - [x] Trades from `md.trade.>`, also from the last message per subject, so each book's last trade price is there at once.
+- [x] Composition root in `main.py`; pydantic-settings for config; structlog for JSON logs. Opportunities are logged until M6 stores them. A `DetectorService` connects the feed, the domain, the sink and the metrics. It also scans every second without a new book, so opportunities close as stale when every feed stops.
+- [x] Detector config (`deploy/detector.env`, `make run-detector`): the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives. Startup fails unless at least one exchange has a taker fee, because the domain refuses to assume zero. Books and trades of an exchange without one are dropped and counted.
+- [x] Prometheus metrics on `:8081/metrics`:
+  - [x] `books_received_total{exchange,symbol}`, `books_out_of_order_total{exchange,symbol}` (by `published_ts`, as `BookStore.put` reports it: `sequence` restarts with the ingestor)
+  - [x] detection latency histogram: `detection_duration_seconds`, store + scan + tracker per book
+  - [x] `opportunities_opened_total{symbol,buy_exchange,sell_exchange}`
+  - [x] end-to-end lag (`now - exchange_ts`): `end_to_end_lag_seconds{kind,exchange}`. It covers books with a new update (a keepalive keeps an old `exchange_ts`) and trades, and leaves out messages replayed from the stream.
+  - [x] Also `trades_received_total{exchange,symbol}` (for M6's processing stats) and `messages_dropped_total{kind,reason}`.
+- [x] Dockerfile (uv-based, non-root), added to compose after the ingestor, which creates the streams. Shell values of `TAKER_FEE_BPS`, `THRESHOLD_BPS` and `NOTIONAL` override `detector.env` for a demo.
+- [x] Found while verifying:
+  - [x] nats-py's ordered consumer resumes after the last stream sequence it saw. `MD_BOOKS` comes back from a NATS restart empty and numbered from 1, so the feed resubscribes when no book arrives for 5 s.
+  - [x] When nats-py recreates an ordered consumer it keeps any start time, and the server rejects the request. Trades therefore start from the last message per subject rather than a start time.
+  - [x] The generated `arbscanner` package has no `__init__.py`, so the wheel declares it as a namespace module.
+- [x] **Done when:** `make up` streams live books and trades through Go → NATS → Python, and opportunities appear in the logs and in `opportunities_opened_total`. With real fees they are rare, so the demo is `TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up`.
 
 ### M6 — Persistence (TimescaleDB)
 - [ ] Migrations via a dbmate container in compose:
