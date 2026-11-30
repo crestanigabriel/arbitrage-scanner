@@ -43,6 +43,24 @@ def test_counters_and_histograms() -> None:
     )
 
 
+def test_writer_metrics() -> None:
+    registry = CollectorRegistry()
+    m = PrometheusMetrics(registry)
+
+    m.rows_written("spread_samples", 120)
+    m.rows_written("spread_samples", 2)
+    m.rows_dropped("opportunities", 3)
+    m.write_failed("processing_stats")
+    m.write_duration("spread_samples", 0.004)
+
+    assert value(registry, "db_rows_written_total", table="spread_samples") == 122
+    assert value(registry, "db_rows_dropped_total", table="opportunities") == 3
+    assert value(registry, "db_write_errors_total", table="processing_stats") == 1
+    duration = "db_write_duration_seconds_bucket"
+    assert value(registry, duration, table="spread_samples", le="0.005") == 1
+    assert value(registry, duration, table="spread_samples", le="0.0025") == 0
+
+
 def test_registries_are_independent() -> None:
     first, second = CollectorRegistry(), CollectorRegistry()
     PrometheusMetrics(first).book_received("kraken", "BTC-USD")

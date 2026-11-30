@@ -10,15 +10,16 @@ type checking.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from detector.domain.model import Book, Trade
 
 if TYPE_CHECKING:
-    from detector.domain.detection import Pair
+    from detector.domain.detection import Pair, Scan
     from detector.domain.tracker import Event
+    from detector.persistence.rows import OpportunityRow, ProcessingStatsRow, SpreadSampleRow
 
 type MarketEvent = Book | Trade
 type MessageKind = Literal["book", "trade"]
@@ -53,6 +54,39 @@ class OpportunitySink(Protocol):
     """
 
     def record(self, event: Event) -> None: ...
+
+
+class ScanSink(Protocol):
+    """Where every scan goes, whatever its spreads: the spread samples from M6.
+
+    It is called on the detection path, like `OpportunitySink`.
+    """
+
+    def record(self, scan: Scan) -> None: ...
+
+
+class Repository(Protocol):
+    """The database. Each call writes one batch.
+
+    When a call raises, the caller retries the whole batch later. The upsert makes that harmless
+    for opportunities; an insert whose commit succeeded before the error stores its rows twice.
+    """
+
+    async def upsert_opportunities(self, rows: Sequence[OpportunityRow]) -> None:
+        """Insert each opportunity, or update the stored one with the same pair and opened_at."""
+        ...
+
+    async def close_abandoned_opportunities(self) -> int:
+        """Close every stored opportunity still open, at its last_seen_at, as "detector_stopped".
+
+        Called once at startup, before anything is written: the open rows then belong to an
+        earlier run, whose tracker is gone. Return how many were closed.
+        """
+        ...
+
+    async def insert_spread_samples(self, rows: Sequence[SpreadSampleRow]) -> None: ...
+
+    async def insert_processing_stats(self, rows: Sequence[ProcessingStatsRow]) -> None: ...
 
 
 class Metrics(Protocol):

@@ -4,6 +4,9 @@
 -- each new peak and when it closes. The domain gives an opportunity no id; a pair and the time it
 -- opened identify it. Kept forever: a few rows per hour, even in the demo configuration.
 --
+-- close_reason is the tracker's, or detector_stopped: a detector that starts closes the rows
+-- an earlier run left open, at their last_seen_at, since nothing else ever would.
+--
 -- price: quote currency per unit of base. quantity: base units. notional: quote currency.
 -- All are exact decimals, never floats (ADR-001).
 CREATE TABLE opportunities (
@@ -30,7 +33,9 @@ CREATE TABLE opportunities (
     updated_at            timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (symbol, buy_exchange, sell_exchange, opened_at),
     CHECK ((closed_at IS NULL) = (close_reason IS NULL)),
-    CHECK (close_reason IN ('below_threshold', 'stale', 'insufficient_liquidity', 'gone'))
+    CHECK (close_reason IN (
+        'below_threshold', 'stale', 'insufficient_liquidity', 'gone', 'detector_stopped'
+    ))
 );
 
 CREATE INDEX opportunities_opened_at_idx ON opportunities (opened_at DESC);

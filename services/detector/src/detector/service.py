@@ -1,8 +1,8 @@
 """The detector's application service: market events in, opportunity lifecycle events out.
 
-It connects the pure domain to the ports. Each book is stored, its symbol scanned, and the
-tracker's events go to the sink. The service owns no IO itself: the feed, the sink, the metrics
-and both clocks are injected.
+It connects the pure domain to the ports. Each book is stored and its symbol scanned. Every scan
+goes to the scan sink, and the tracker's events to the opportunity sink. The service owns no IO
+itself: the feed, the sinks, the metrics and both clocks are injected.
 """
 
 from collections.abc import Awaitable, Callable, Collection
@@ -14,7 +14,15 @@ from structlog.typing import FilteringBoundLogger
 from detector.domain.detection import Scan
 from detector.domain.model import Book, Trade
 from detector.domain.tracker import Event, Opened
-from detector.ports import Clock, MarketEvent, MarketFeed, MessageKind, Metrics, OpportunitySink
+from detector.ports import (
+    Clock,
+    MarketEvent,
+    MarketFeed,
+    MessageKind,
+    Metrics,
+    OpportunitySink,
+    ScanSink,
+)
 
 
 class BookStore(Protocol):
@@ -59,6 +67,7 @@ class DetectorService:
         scanner: Scanner,
         tracker: Tracker,
         sink: OpportunitySink,
+        scans: ScanSink,
         metrics: Metrics,
         clock: Clock,
         monotonic: Monotonic,
@@ -76,6 +85,7 @@ class DetectorService:
         self._scanner = scanner
         self._tracker = tracker
         self._sink = sink
+        self._scans = scans
         self._metrics = metrics
         self._clock = clock
         self._monotonic = monotonic
@@ -142,7 +152,9 @@ class DetectorService:
         self._metrics.lag(kind, msg.exchange, (now - msg.exchange_ts).total_seconds())
 
     def _scan(self, symbol: str) -> None:
-        for event in self._tracker.observe(self._scanner.scan(symbol)):
+        scan = self._scanner.scan(symbol)
+        self._scans.record(scan)
+        for event in self._tracker.observe(scan):
             if isinstance(event, Opened):
                 self._metrics.opportunity_opened(event.opportunity.pair)
             self._sink.record(event)

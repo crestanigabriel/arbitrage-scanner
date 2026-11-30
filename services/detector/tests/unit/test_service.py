@@ -17,7 +17,7 @@ from detector.domain.tracker import Closed, Opened, OpportunityTracker
 from detector.domain.trades import RecentTrades
 from detector.ports import MarketEvent
 from detector.service import DetectorService
-from fakes import FakeClock, FakeMetrics, FakeMonotonic, FakeSink
+from fakes import FakeClock, FakeMetrics, FakeMonotonic, FakeScanSink, FakeSink
 
 STALENESS = timedelta(seconds=3)
 REPLAY_AFTER = timedelta(seconds=1)
@@ -31,6 +31,7 @@ class Harness:
         self.clock = FakeClock(T0)
         self.metrics = FakeMetrics()
         self.sink = FakeSink()
+        self.scans = FakeScanSink()
         self.books = BookStore()
         trades = RecentTrades(window=timedelta(seconds=60), max_per_book=100)
         fees = {"kraken": Decimal(0), "coinbase": Decimal(0)}
@@ -46,6 +47,7 @@ class Harness:
             ),
             tracker=OpportunityTracker(threshold_bps=Decimal(0)),
             sink=self.sink,
+            scans=self.scans,
             metrics=self.metrics,
             clock=self.clock,
             monotonic=FakeMonotonic(step=0.001),
@@ -164,6 +166,21 @@ def test_sweep_closes_opportunities_when_books_stop() -> None:
     assert isinstance(opened, Opened)
     assert isinstance(closed, Closed)
     assert closed.reason == "stale"
+
+
+def test_every_scan_reaches_the_scan_sink_whatever_its_spreads() -> None:
+    h = Harness()
+    h.service.handle(cheap())  # one exchange: a scan with no pair
+    h.service.handle(rich())
+    h.clock.advance(STALENESS + timedelta(milliseconds=1))
+    h.service.sweep()
+
+    assert [len(scan.evaluations) for scan in h.scans.scans] == [0, 2, 2]
+    assert [scan.at for scan in h.scans.scans] == [T0, T0, h.clock.now()]
+    assert {ev.pair for ev in h.scans.scans[1].evaluations} == {
+        KRAKEN_TO_COINBASE,
+        Pair("BTC-USD", "coinbase", "kraken"),
+    }
 
 
 def test_sweep_every_waits_then_sweeps() -> None:

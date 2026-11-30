@@ -205,7 +205,15 @@ done when every box, including its **Done when**, is ticked and the milestone ha
   - [x] `spread_samples` hypertable: one row per pair per second, with the outcome (`spread`, `stale`, `insufficient_liquidity`) and, for a spread, its bps, quantity, notional and VWAPs.
   - [x] `processing_stats` hypertable, for periodic rollups of books and trades received, and out-of-order books, per exchange/symbol
   - [x] Both hypertables use one-day chunks, move to the columnstore (compressed) after 1 day and are dropped after 30 days, by Timescale policies created in the migrations.
-- [ ] `Repository` Protocol with an asyncpg implementation; batched writes off the hot path.
+- [x] `Repository` Protocol with an asyncpg implementation; batched writes off the hot path. See [ADR-002](adr/0002-persistence.md):
+  - [x] `AsyncpgRepository` (`adapters/postgres/`) upserts opportunities on their key and COPYs samples and stats, each call under a timeout. The pool opens no connection up front, so the detector starts while the database is down. `DATABASE_URL` in `detector.env`; compose points it at `timescale`.
+  - [x] `BatchWriter` buffers rows per table and writes them every second in batches of up to 1000. Detection only submits and never waits. A failed write keeps its rows and backs off up to 30 s; the other tables are still written. Each table buffers at most 100,000 rows, then drops its oldest. Buffered states of one opportunity are coalesced to the latest.
+  - [x] Rows come from three composed ports: `RepositoryOpportunitySink` (with the log sink behind a `FanOutSink`), a `SpreadSampler` `ScanSink` that the service hands every scan to, and `StatsRollup`, a `Metrics` decorator that counts books, trades and out-of-order books per 10 s window before passing each call on to Prometheus.
+  - [x] On shutdown the open opportunities, the last samples and the current stats window are written, within 5 s.
+  - [x] Metrics: `db_rows_written_total{table}`, `db_rows_dropped_total{table}`, `db_write_errors_total{table}`, `db_write_duration_seconds{table}`.
+- [x] Found while verifying:
+  - [x] A stopped detector leaves its open opportunities open in the table, and the next run's tracker knows nothing of them. A detector that starts now closes them at their `last_seen_at`, with `close_reason = 'detector_stopped'`.
+  - [x] The tracker emits an event on a new peak, not on every observation, so a stored open opportunity's `last_seen_at` and `observations` lag. Shutdown writes the open opportunities' current state, so `detector_stopped` closes them at the right time.
 - [ ] Integration tests with testcontainers-python against a real Timescale container.
 
 ### M7 — Observability

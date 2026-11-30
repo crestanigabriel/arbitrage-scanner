@@ -30,6 +30,9 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     s = load(monkeypatch, TAKER_FEE_BPS="kraken:40")
 
     assert s.nats_url == "nats://localhost:4222"
+    assert s.database_url == (
+        "postgres://arbscanner:arbscanner@localhost:5432/arbscanner?sslmode=disable"
+    )
     assert s.notional == Decimal(10000)
     assert s.threshold_bps == Decimal(0)
     assert s.max_staleness == timedelta(seconds=3)
@@ -89,11 +92,24 @@ def test_bad_taker_fees(monkeypatch: pytest.MonkeyPatch, fees: str, error: str) 
         ("METRICS_PORT", "0"),
         ("METRICS_PORT", "65536"),
         ("LOG_LEVEL", "verbose"),
+        ("DATABASE_URL", "mysql://localhost/arbscanner"),
+        ("DATABASE_URL", "localhost:5432"),
     ],
 )
 def test_bad_values(monkeypatch: pytest.MonkeyPatch, key: str, value: str) -> None:
     with pytest.raises(ValidationError, match=key.lower()):
         load(monkeypatch, TAKER_FEE_BPS="kraken:40", **{key: value})
+
+
+def test_the_logged_database_has_no_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = load(
+        monkeypatch,
+        TAKER_FEE_BPS="kraken:40",
+        DATABASE_URL="postgresql://scanner:s3cret@db.internal:6543/arb?sslmode=require",
+    )
+
+    assert s.database == "postgresql://scanner@db.internal:6543/arb"
+    assert "s3cret" not in s.database
 
 
 def env_file() -> dict[str, str]:

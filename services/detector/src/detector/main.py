@@ -14,6 +14,7 @@ import urllib.request
 from datetime import timedelta
 from typing import TextIO
 
+import asyncpg
 import nats
 import structlog
 from prometheus_client import (
@@ -29,6 +30,7 @@ from structlog.typing import FilteringBoundLogger
 from detector.adapters.clock import SystemClock
 from detector.adapters.log_sink import LoggingOpportunitySink
 from detector.adapters.nats.feed import JetStreamFeed
+from detector.adapters.postgres.repository import AsyncpgRepository
 from detector.adapters.prometheus import PrometheusMetrics
 from detector.config import LogLevel, Settings
 from detector.domain.book_store import BookStore
@@ -36,6 +38,14 @@ from detector.domain.detection import DetectionConfig, Detector
 from detector.domain.fees import FeeSchedule
 from detector.domain.tracker import OpportunityTracker
 from detector.domain.trades import RecentTrades
+from detector.persistence.sinks import (
+    FanOutSink,
+    RepositoryOpportunitySink,
+    SpreadSampler,
+    StatsRollup,
+)
+from detector.persistence.writer import BatchWriter
+from detector.ports import Repository
 from detector.service import DetectorService
 
 # Wiring constants that are not worth configuring.
@@ -53,6 +63,21 @@ REPLAY_AFTER = timedelta(seconds=1)
 QUEUE_SIZE = 1024
 # How long `detector healthcheck` waits for /metrics, in seconds.
 PROBE_TIMEOUT = 3
+# Database writes: rows are buffered and written every FLUSH_INTERVAL in batches of BATCH_SIZE.
+# After a failure the next attempt waits twice as long, up to MAX_BACKOFF. Each table buffers at
+# most MAX_BUFFERED rows, which covers about 14 hours of spread samples for two pairs.
+FLUSH_INTERVAL = timedelta(seconds=1)
+MAX_BACKOFF = timedelta(seconds=30)
+BATCH_SIZE = 1000
+MAX_BUFFERED = 100_000
+# A database call that takes longer fails, and its rows are retried.
+WRITE_TIMEOUT = timedelta(seconds=10)
+# One spread sample per pair and SAMPLE_INTERVAL; one processing_stats row per exchange, symbol
+# and STATS_INTERVAL.
+SAMPLE_INTERVAL = timedelta(seconds=1)
+STATS_INTERVAL = timedelta(seconds=10)
+# How long the last write may take on shutdown, in seconds.
+SHUTDOWN_FLUSH_TIMEOUT = 5
 
 _LEVELS: dict[LogLevel, int] = {
     "debug": logging.DEBUG,
@@ -83,6 +108,7 @@ async def run(settings: Settings, log_out: TextIO) -> None:
     log.info(
         "starting",
         nats_url=settings.nats_url,
+        database=settings.database,
         notional=str(settings.notional),
         threshold_bps=str(settings.threshold_bps),
         taker_fee_bps={ex: str(bps) for ex, bps in settings.taker_fee_bps.items()},
@@ -95,8 +121,28 @@ async def run(settings: Settings, log_out: TextIO) -> None:
     registry = CollectorRegistry()
     for collector in (PROCESS_COLLECTOR, PLATFORM_COLLECTOR, GC_COLLECTOR):
         registry.register(collector)
-    metrics = PrometheusMetrics(registry)
+    prometheus = PrometheusMetrics(registry)
     server, _ = start_http_server(settings.metrics_port, registry=registry)
+
+    # min_size=0: no connection is opened here, so the detector starts while the database is
+    # down. Each write acquires one, and the pool replaces connections that broke.
+    pool = await asyncpg.create_pool(settings.database_url, min_size=0, max_size=2)
+    repository = AsyncpgRepository(pool, timeout=WRITE_TIMEOUT)
+    writer = BatchWriter(
+        repository,
+        prometheus,
+        log,
+        monotonic=time.perf_counter,
+        batch_size=BATCH_SIZE,
+        max_buffered=MAX_BUFFERED,
+        flush_interval=FLUSH_INTERVAL,
+        max_backoff=MAX_BACKOFF,
+    )
+    await _close_abandoned(repository, log)
+    opportunities = RepositoryOpportunitySink(writer)
+    tracker = OpportunityTracker(settings.threshold_bps)
+    sampler = SpreadSampler(writer, SAMPLE_INTERVAL)
+    metrics = StatsRollup(prometheus, writer, clock, STATS_INTERVAL)
 
     async def on_error(e: Exception) -> None:
         log.warning("nats error", error=repr(e))
@@ -136,8 +182,9 @@ async def run(settings: Settings, log_out: TextIO) -> None:
             books=books,
             trades=trades,
             scanner=scanner,
-            tracker=OpportunityTracker(settings.threshold_bps),
-            sink=LoggingOpportunitySink(log),
+            tracker=tracker,
+            sink=FanOutSink(LoggingOpportunitySink(log), opportunities),
+            scans=sampler,
             metrics=metrics,
             clock=clock,
             monotonic=time.perf_counter,
@@ -148,13 +195,45 @@ async def run(settings: Settings, log_out: TextIO) -> None:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(service.run(feed))
             tg.create_task(service.sweep_every(SWEEP_INTERVAL, asyncio.sleep))
+            tg.create_task(metrics.flush_every(asyncio.sleep))
+            tg.create_task(writer.run(asyncio.sleep))
     finally:
         try:
             await nc.drain()
         except Exception as e:  # shutting down either way
             log.warning("nats drain", error=repr(e))
+        opportunities.record_open(tracker.open_opportunities())
+        await _store_the_rest(sampler, metrics, writer, log)
+        await pool.close()
         server.shutdown()
         log.info("stopped")
+
+
+async def _close_abandoned(repository: Repository, log: FilteringBoundLogger) -> None:
+    """Close the opportunities an earlier run left open. Without the database, carry on: they
+    stay open until the next start that reaches it."""
+    try:
+        closed = await repository.close_abandoned_opportunities()
+    except Exception as e:  # the detector must start without its database
+        log.warning("could not close abandoned opportunities", error=repr(e))
+        return
+    if closed:
+        log.info("closed abandoned opportunities", count=closed)
+
+
+async def _store_the_rest(
+    sampler: SpreadSampler, rollup: StatsRollup, writer: BatchWriter, log: FilteringBoundLogger
+) -> None:
+    """Write what is still buffered, within SHUTDOWN_FLUSH_TIMEOUT."""
+    sampler.flush()
+    rollup.flush(final=True)
+    try:
+        async with asyncio.timeout(SHUTDOWN_FLUSH_TIMEOUT):
+            stored = await writer.flush()
+    except TimeoutError:
+        stored = False
+    if not stored:
+        log.warning("rows not stored on shutdown", timeout_seconds=SHUTDOWN_FLUSH_TIMEOUT)
 
 
 async def _serve(settings: Settings) -> None:

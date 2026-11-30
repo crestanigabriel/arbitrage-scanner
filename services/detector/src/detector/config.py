@@ -8,6 +8,7 @@ import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -26,6 +27,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(frozen=True, extra="ignore")
 
     nats_url: str = "nats://localhost:4222"
+    # TimescaleDB, as a libpq URL. The default is the local database of `make up-deps`.
+    database_url: str = "postgres://arbscanner:arbscanner@localhost:5432/arbscanner?sslmode=disable"
     # Quote currency spent on the buy leg of every pair, for example 10000 USD.
     notional: Annotated[Decimal, Field(gt=0, allow_inf_nan=False)] = Decimal(10000)
     # Net spread, after both taker fees, from which a pair is an opportunity.
@@ -38,6 +41,21 @@ class Settings(BaseSettings):
     # Port of the Prometheus /metrics endpoint.
     metrics_port: Annotated[int, Field(ge=1, le=65535)] = 8081
     log_level: LogLevel = "info"
+
+    @property
+    def database(self) -> str:
+        """The database URL without its password, for the logs."""
+        url = urlsplit(self.database_url)
+        host = url.hostname or ""
+        port = f":{url.port}" if url.port else ""
+        return f"{url.scheme}://{url.username or ''}@{host}{port}{url.path}"
+
+    @field_validator("database_url")
+    @classmethod
+    def _check_database_url(cls, value: str) -> str:
+        if urlsplit(value).scheme not in ("postgres", "postgresql"):
+            raise ValueError("want a postgres:// or postgresql:// URL")
+        return value
 
     @field_validator("taker_fee_bps", mode="before")
     @classmethod
