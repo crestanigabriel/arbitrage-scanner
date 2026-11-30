@@ -1,0 +1,7 @@
+# Only what `uv sync` needs goes into the build context.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!src/
+**/__pycache__/

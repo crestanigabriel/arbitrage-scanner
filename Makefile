@@ -26,8 +26,10 @@ INGESTOR := services/ingestor
 DETECTOR := services/detector
 COMPOSE  := docker compose -f deploy/docker-compose.yml
 
-# Environment file read by `make run-ingestor`. Variables already set in the environment win.
+# Environment files read by `make run-ingestor` and `make run-detector`. Variables already set
+# in the environment win.
 INGESTOR_ENV ?= deploy/ingestor.env
+DETECTOR_ENV ?= deploy/detector.env
 
 # Output of `make gen`. Never edit these by hand.
 GEN_DIRS := $(INGESTOR)/internal/gen $(DETECTOR)/src/arbscanner
@@ -40,7 +42,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py fmt up up-nats down run-ingestor gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py fmt up up-nats down run-ingestor run-detector gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -76,7 +78,7 @@ fmt: $(GOLANGCI_LINT) $(BUF) ## Auto-format Go, Python and protobuf code
 up: ## Build and start the local stack (waits for healthchecks)
 	$(COMPOSE) up -d --wait --build
 
-up-nats: ## Start only NATS, for `make run-ingestor`
+up-nats: ## Start only NATS, for `make run-ingestor` and `make run-detector`
 	$(COMPOSE) up -d --wait nats
 
 down: ## Stop the local stack
@@ -84,6 +86,9 @@ down: ## Stop the local stack
 
 run-ingestor: ## Run the ingestor locally with INGESTOR_ENV (default deploy/ingestor.env); needs NATS (`make up-nats`)
 	cd $(INGESTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(INGESTOR_ENV)) go run ./cmd/ingestor
+
+run-detector: ## Run the detector locally with DETECTOR_ENV (default deploy/detector.env); needs NATS and the ingestor
+	cd $(DETECTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(DETECTOR_ENV)) uv run --locked detector
 
 gen: $(BUF) $(PROTOC_STAMP) ## Generate Go and Python code from the protobuf schema
 	rm -rf $(GEN_DIRS)

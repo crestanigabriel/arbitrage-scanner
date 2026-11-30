@@ -4,8 +4,12 @@ version = "0.1.0"
 description = "Cross-exchange arbitrage detector consuming order books and trades from NATS."
 requires-python = ">=3.13"
 dependencies = [
+  "nats-py>=2.17.0",
+  "prometheus-client>=0.26.0",
   # Same minor as the protoc that generates src/arbscanner (PROTOC_VERSION in the Makefile).
   "protobuf>=7.36.2,<8",
+  "pydantic-settings>=2.16.3",
+  "structlog>=26.1.0",
 ]
 
 [project.scripts]
@@ -22,6 +26,13 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
+
+# The wheel carries the generated Protobuf package next to the detector. An editable install
+# finds both under src/ anyway; the container's non-editable install needs this. The generated
+# code has no __init__.py files (a PEP 420 namespace package), hence `namespace`.
+[tool.uv.build-backend]
+module-name = ["detector", "arbscanner"]
+namespace = true
 
 # --- ruff: linting + formatting -------------------------------------------------
 [tool.ruff]

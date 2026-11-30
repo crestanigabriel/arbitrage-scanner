@@ -48,6 +48,7 @@ class TestBookStore:
         assert store.for_symbol("ETH-USD") == [eth]
         assert store.for_symbol("SOL-USD") == []
         assert store.get("coinbase", "ETH-USD") is None
+        assert store.symbols() == ["BTC-USD", "ETH-USD"]
 
 
 class TestRecentTrades:

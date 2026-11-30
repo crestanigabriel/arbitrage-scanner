@@ -39,5 +39,34 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  detector:
+    build: ../services/detector
+    image: arbscanner-detector:dev
+    env_file: detector.env
+    environment:
+      NATS_URL: nats://nats:4222 # the compose service, not localhost
+      # A value set in the shell wins over detector.env, for a demo with opportunities:
+      #   TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
+      # A bare key would unset the variable when the shell has none, so each repeats its
+      # detector.env default. A detector test checks that they agree.
+      TAKER_FEE_BPS: ${TAKER_FEE_BPS:-kraken:40,coinbase:60}
+      THRESHOLD_BPS: ${THRESHOLD_BPS:-0}
+      NOTIONAL: ${NOTIONAL:-10000}
+    depends_on:
+      # The ingestor creates the streams the detector reads.
+      ingestor:
+        condition: service_healthy
+    ports:
+      - "8081:8081" # /metrics
+    # The image's HEALTHCHECK runs `detector healthcheck`. It is repeated here so that
+    # `make up --wait` uses the same timings.
+    healthcheck:
+      test: ["CMD", "detector", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   nats-data:

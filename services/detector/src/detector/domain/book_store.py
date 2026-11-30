@@ -34,3 +34,7 @@ class BookStore:
         """Return the stored books of `symbol`, one per exchange, ordered by exchange."""
         by_exchange = self._books.get(symbol, {})
         return [by_exchange[ex] for ex in sorted(by_exchange)]
+
+    def symbols(self) -> list[str]:
+        """Return every symbol with at least one stored book, sorted."""
+        return sorted(self._books)

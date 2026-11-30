@@ -59,11 +59,14 @@ jobs:
             python:
               - 'services/detector/**'
               - 'fixtures/contracts/**'
+              - 'deploy/detector.env' # read by a config test
+              - 'deploy/docker-compose.yml' # its detector defaults are checked by a config test
               - 'Makefile'
               - '.github/workflows/ci.yml'
             compose:
               - 'deploy/**'
-              - 'services/ingestor/**' # the image compose builds
+              - 'services/ingestor/**' # the images compose builds
+              - 'services/detector/**'
               - '.github/workflows/ci.yml'
             proto:
               - 'proto/**'
