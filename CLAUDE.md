@@ -11,6 +11,8 @@ change against its checklist.
 
 - Work one milestone of [ROADMAP.md](docs/ROADMAP.md) at a time. Each milestone is reviewed
   before the next one starts.
+- Track progress in ROADMAP.md. Tick a feature's checkbox in the same change that implements it,
+  and update the milestone status table when a milestone starts or ends.
 
 ## Vocabulary
 

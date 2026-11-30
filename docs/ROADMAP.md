@@ -69,151 +69,165 @@ Makefile       .github/workflows/ci.yml
 
 ## Milestones
 
-**Status:** M0–M4 done. M5 next.
+| Milestone | Status |
+|---|---|
+| M0 — Foundations | ✅ done |
+| M1 — Shared contracts (Protobuf) | ✅ done |
+| M2 — Go ingestor, Kraken only | ✅ done |
+| M3 — Coinbase adapter, metrics, container | ✅ done |
+| M4 — Python detector: pure domain | ✅ done |
+| M5 — Detector wiring and end-to-end flow | ⏳ next |
+| M6 — Persistence (TimescaleDB) | ⬜ todo |
+| M7 — Observability | ⬜ todo |
+| M8 — Record and replay | ⬜ todo |
+| M9 — Portfolio polish | ⬜ todo |
+
+Each feature below is a checkbox, ticked in the same change that implements it. A milestone is
+done when every box, including its **Done when**, is ticked and the milestone has been reviewed.
 
 ### M0 — Foundations
-- Create the layout above, plus `.gitignore`, `.editorconfig`, README skeleton, and a `Makefile` with `.PHONY` targets `lint`, `test`, `up`, `down`, `gen` (kept compatible with the GNU Make 3.81 that ships with macOS; CI calls the same targets).
-- Go module with a hello-world `main`; `golangci-lint` config.
-- Python project on the Astral toolchain, all configured in `pyproject.toml`:
-  - **uv** installs Python 3.13 (pinned in `.python-version`) and manages dependencies, with `uv.lock` committed. CI runs `uv sync --locked`.
-  - **ruff** handles both linting and formatting (`ruff check`, `ruff format --check`), so there's no black/isort/flake8.
-  - **ty** type checks, with warnings treated as errors (`ty check --error-on-warning`).
-  - pytest config. Every tool runs through `uv run`, so local and CI use the same versions.
-- `docker-compose.yml` containing only NATS with JetStream enabled.
-- GitHub Actions CI: Go and Python jobs, using path filters.
-- **Done when:** `make lint test` passes locally and in CI, and `make up` starts NATS.
+- [x] Create the layout above, plus `.gitignore`, `.editorconfig`, README skeleton, and a `Makefile` with `.PHONY` targets `lint`, `test`, `up`, `down`, `gen` (kept compatible with the GNU Make 3.81 that ships with macOS; CI calls the same targets).
+- [x] Go module with a hello-world `main`; `golangci-lint` config.
+- [x] Python project on the Astral toolchain, all configured in `pyproject.toml`:
+  - [x] **uv** installs Python 3.13 (pinned in `.python-version`) and manages dependencies, with `uv.lock` committed. CI runs `uv sync --locked`.
+  - [x] **ruff** handles both linting and formatting (`ruff check`, `ruff format --check`), so there's no black/isort/flake8.
+  - [x] **ty** type checks, with warnings treated as errors (`ty check --error-on-warning`).
+  - [x] pytest config. Every tool runs through `uv run`, so local and CI use the same versions.
+- [x] `docker-compose.yml` containing only NATS with JetStream enabled.
+- [x] GitHub Actions CI: Go and Python jobs, using path filters.
+- [x] **Done when:** `make lint test` passes locally and in CI, and `make up` starts NATS.
 
 ### M1 — Shared contracts (Protobuf)
-- `arbscanner.marketdata.v1`, with prices and quantities as **decimal strings** so there are no float errors (Python uses `Decimal`):
-  - `OrderBook`: the complete top `depth` levels per side (at most 100), plus a `sequence` for monitoring. Consumers replace their copy with each message.
-  - `Trade`: trade id, price, quantity, taker side
-  - exchange, canonical symbol (`BTC-USD`) and `exchange_ts` / `received_ts` / `published_ts` on each
-- Subject convention: `md.book.<exchange>.<symbol>`, `md.trade.<exchange>.<symbol>`.
-- Opportunities are *not* a wire contract: they are the detector's output and go straight to the database.
-- `buf lint` + `buf breaking` in CI. Generated code is committed, and CI fails if `make gen` produces a diff.
-- Generators are local and pinned: buf and protoc in `./bin`, `protoc-gen-go` as a `go tool`.
-- Golden files in `fixtures/contracts/`, written by Go and decoded by Python, prove both sides agree.
-- ADR-001 records the choices: Protobuf, decimal strings, the throttled top-N book, the exchange feeds used, the price / quantity / notional vocabulary, and shared memory as a possible later improvement.
-- **Done when:** `make lint test` passes, `make gen` leaves no diff, and the CI Protobuf, Go and Python jobs are green.
+- [x] `arbscanner.marketdata.v1`, with prices and quantities as **decimal strings** so there are no float errors (Python uses `Decimal`):
+  - [x] `OrderBook`: the complete top `depth` levels per side (at most 100), plus a `sequence` for monitoring. Consumers replace their copy with each message.
+  - [x] `Trade`: trade id, price, quantity, taker side
+  - [x] exchange, canonical symbol (`BTC-USD`) and `exchange_ts` / `received_ts` / `published_ts` on each
+- [x] Subject convention: `md.book.<exchange>.<symbol>`, `md.trade.<exchange>.<symbol>`.
+- [x] Opportunities are *not* a wire contract: they are the detector's output and go straight to the database.
+- [x] `buf lint` + `buf breaking` in CI. Generated code is committed, and CI fails if `make gen` produces a diff.
+- [x] Generators are local and pinned: buf and protoc in `./bin`, `protoc-gen-go` as a `go tool`.
+- [x] Golden files in `fixtures/contracts/`, written by Go and decoded by Python, prove both sides agree.
+- [x] ADR-001 records the choices: Protobuf, decimal strings, the throttled top-N book, the exchange feeds used, the price / quantity / notional vocabulary, and shared memory as a possible later improvement.
+- [x] **Done when:** `make lint test` passes, `make gen` leaves no diff, and the CI Protobuf, Go and Python jobs are green.
 
 ### M2 — Go ingestor, Kraken only
-- Interfaces:
-  - `MarketSource` (`Run(ctx, out chan<- Event) error`), emitting book updates and trades
-  - `Publisher`
-  - `Clock`
-  - `Conn`, a thin WS abstraction so tests can fake it
-- Kraken WS v2 (`wss://ws.kraken.com/v2`, no auth):
-  - `book` channel: snapshot plus updates, a local book per symbol, CRC32 checksum check over the top 10, resubscribe when it doesn't match.
-  - Subscribe at the smallest Kraken depth (10/25/100/500/1000) that covers `BOOK_DEPTH`, and truncate to it after each update. Kraken sends no removal for levels that fall out of range.
-  - `trade` channel, normalized to `Trade` (Kraken already reports the taker side).
-  - Decode numbers with `json.Number` so the exact digits survive (checksum and decimal strings), never `float64`.
-- Config from env, validated at startup:
-  - `BOOK_DEPTH`: levels per side, default 50, maximum 100.
-  - `BOOK_THROTTLE_MS`: default 50; 0 publishes on every update.
-- Throttle per book with a leading and a trailing edge: publish the first change at once, fold later changes inside the interval into one publish at its end. Inject the `Clock` so tests control time.
-- Publish only books that are in sync; nothing is published while a book resyncs.
-- Publish to JetStream:
-  - Create the streams at startup. JetStream limits apply per stream, so books and trades get one each:
-    - `MD_BOOKS` (`md.book.>`): one message per subject, since only the latest matters.
-    - `MD_TRADES` (`md.trade.>`): a short max age and a duplicate window.
-  - `OrderBook`s on `md.book.<ex>.<sym>`.
-  - `Trade`s on `md.trade.<ex>.<sym>`, with `Nats-Msg-Id` for deduplication.
-- Reconnect with exponential backoff and jitter. Graceful shutdown with `context` and `errgroup`.
-- Logging with `log/slog` in JSON, injected.
-- Tests: table-driven book tests (including depth truncation), checksum tests against recorded Kraken frames, throttle tests with a fake clock, adapter tests over a fake `Conn`, and `go test -race`.
-- **Done when:** `make lint test` passes, and `make up` + `make run-ingestor` publishes Kraken books and trades on `md.book.kraken.*` / `md.trade.kraken.*`.
+- [x] Interfaces:
+  - [x] `MarketSource` (`Run(ctx, out chan<- Event) error`), emitting book updates and trades
+  - [x] `Publisher`
+  - [x] `Clock`
+  - [x] `Conn`, a thin WS abstraction so tests can fake it
+- [x] Kraken WS v2 (`wss://ws.kraken.com/v2`, no auth):
+  - [x] `book` channel: snapshot plus updates, a local book per symbol, CRC32 checksum check over the top 10, resubscribe when it doesn't match.
+  - [x] Subscribe at the smallest Kraken depth (10/25/100/500/1000) that covers `BOOK_DEPTH`, and truncate to it after each update. Kraken sends no removal for levels that fall out of range.
+  - [x] `trade` channel, normalized to `Trade` (Kraken already reports the taker side).
+  - [x] Decode numbers with `json.Number` so the exact digits survive (checksum and decimal strings), never `float64`.
+- [x] Config from env, validated at startup:
+  - [x] `BOOK_DEPTH`: levels per side, default 50, maximum 100.
+  - [x] `BOOK_THROTTLE_MS`: default 50; 0 publishes on every update.
+- [x] Throttle per book with a leading and a trailing edge: publish the first change at once, fold later changes inside the interval into one publish at its end. Inject the `Clock` so tests control time.
+- [x] Publish only books that are in sync; nothing is published while a book resyncs.
+- [x] Publish to JetStream:
+  - [x] Create the streams at startup. JetStream limits apply per stream, so books and trades get one each:
+    - [x] `MD_BOOKS` (`md.book.>`): one message per subject, since only the latest matters.
+    - [x] `MD_TRADES` (`md.trade.>`): a short max age and a duplicate window.
+  - [x] `OrderBook`s on `md.book.<ex>.<sym>`.
+  - [x] `Trade`s on `md.trade.<ex>.<sym>`, with `Nats-Msg-Id` for deduplication.
+- [x] Reconnect with exponential backoff and jitter. Graceful shutdown with `context` and `errgroup`.
+- [x] Logging with `log/slog` in JSON, injected.
+- [x] Tests: table-driven book tests (including depth truncation), checksum tests against recorded Kraken frames, throttle tests with a fake clock, adapter tests over a fake `Conn`, and `go test -race`.
+- [x] **Done when:** `make lint test` passes, and `make up` + `make run-ingestor` publishes Kraken books and trades on `md.book.kraken.*` / `md.trade.kraken.*`.
 
 ### M3 — Coinbase adapter, metrics, container
-- Coinbase Advanced Trade WS (`wss://advanced-trade-ws.coinbase.com`, no auth; docs and live feed checked 2026-11-24):
-  - `level2` channel: the whole book (about 37k levels for BTC-USD) as one snapshot message of about 4 MB, then absolute `new_quantity` updates. Messages arrive on channel `l2_data`, with sides `bid` / `offer`.
-  - There is no checksum. `sequence_num` counts every message of the connection, across all channels, so a gap can't be traced to one book. It resets every book (`reason=sequence`) and reconnects, and the reconnect brings fresh snapshots.
-  - An unknown product gets no error: the subscriptions ack leaves it out. The adapter compares the last ack with what it asked for and stops on a mismatch.
-  - `market_trades` channel (250 ms batches). Coinbase reports the *maker's* side, so invert it to the taker side.
-  - `heartbeats` channel so that idle subscriptions stay open. Respect the limit of 8 connections or messages per second per IP, and send a single channel per subscribe message. Subscribe within 5 s of connecting.
-  - The ingestor keeps the whole book (Coinbase has no depth option) and publishes the top `BOOK_DEPTH` levels through the same throttle as Kraken.
-- Symbols: a canonical symbol is the Coinbase product id (`BTC-USD`); Kraken's is `BTC/USD`. `-USDC` products are aliases of the `-USD` book (except USDT-USDC and EURC-USDC), so the Coinbase adapter rejects them at startup.
-- **Proof of the abstraction:** Coinbase adds its adapter package, its wiring in `main.go`, and one config variable (`COINBASE_WS_URL`). `book`, `pipeline`, `throttle`, `publish` and the `exchange` interfaces did not change for it. Shared transport gained two composable pieces: an idle-timeout `Conn` decorator, now used by both adapters, and a per-dialer WebSocket read limit for the 4 MB snapshot.
-- Prometheus `/metrics` (on `HTTP_ADDR`, default `:8080`), all counted in the pipeline from the events, so the adapters stay metric-free:
-  - `updates_total{exchange,symbol}`, `books_published_total{exchange,symbol}` (their ratio shows what the throttle saves), `trades_total{exchange,symbol}`
-  - `resyncs_total{exchange,symbol,reason}`: one counter for every out-of-sync reason (checksum, sequence, protocol, reconnect), instead of separate `checksum_failures_total` / `sequence_gaps_total`
-  - `reconnects_total{exchange}`, from an observer injected into the Reconnector
-  - `book_levels{exchange,symbol,side}` gauge: the size of the *local* book, carried in `BookUpdate`
-  - `publish_duration_seconds{kind}` histogram and `publish_errors_total{kind}`
-- `/healthz` (200 while NATS is connected, 503 otherwise) and an `ingestor healthcheck` subcommand for the distroless image. Multi-stage distroless Dockerfile, added to compose. `make up` builds it, and CI builds it too.
-- Go benchmarks for applying book updates on a Coinbase-sized book. They led to storing each side worst first, so updates near the top move almost nothing, and to a bulk `Load` for snapshots.
-- Found while verifying: a NATS restart drops the memory-backed `MD_BOOKS` stream. The publisher now recreates the streams when JetStream reports that no stream took a message.
-- **Done when:** `make lint test` passes, and `make up` shows the ingestor healthy, both exchanges on `md.book.*` / `md.trade.*`, and the counters moving on `localhost:8080/metrics`.
+- [x] Coinbase Advanced Trade WS (`wss://advanced-trade-ws.coinbase.com`, no auth; docs and live feed checked 2026-11-24):
+  - [x] `level2` channel: the whole book (about 37k levels for BTC-USD) as one snapshot message of about 4 MB, then absolute `new_quantity` updates. Messages arrive on channel `l2_data`, with sides `bid` / `offer`.
+  - [x] There is no checksum. `sequence_num` counts every message of the connection, across all channels, so a gap can't be traced to one book. It resets every book (`reason=sequence`) and reconnects, and the reconnect brings fresh snapshots.
+  - [x] An unknown product gets no error: the subscriptions ack leaves it out. The adapter compares the last ack with what it asked for and stops on a mismatch.
+  - [x] `market_trades` channel (250 ms batches). Coinbase reports the *maker's* side, so invert it to the taker side.
+  - [x] `heartbeats` channel so that idle subscriptions stay open. Respect the limit of 8 connections or messages per second per IP, and send a single channel per subscribe message. Subscribe within 5 s of connecting.
+  - [x] The ingestor keeps the whole book (Coinbase has no depth option) and publishes the top `BOOK_DEPTH` levels through the same throttle as Kraken.
+- [x] Symbols: a canonical symbol is the Coinbase product id (`BTC-USD`); Kraken's is `BTC/USD`. `-USDC` products are aliases of the `-USD` book (except USDT-USDC and EURC-USDC), so the Coinbase adapter rejects them at startup.
+- [x] **Proof of the abstraction:** Coinbase adds its adapter package, its wiring in `main.go`, and one config variable (`COINBASE_WS_URL`). `book`, `pipeline`, `throttle`, `publish` and the `exchange` interfaces did not change for it. Shared transport gained two composable pieces: an idle-timeout `Conn` decorator, now used by both adapters, and a per-dialer WebSocket read limit for the 4 MB snapshot.
+- [x] Prometheus `/metrics` (on `HTTP_ADDR`, default `:8080`), all counted in the pipeline from the events, so the adapters stay metric-free:
+  - [x] `updates_total{exchange,symbol}`, `books_published_total{exchange,symbol}` (their ratio shows what the throttle saves), `trades_total{exchange,symbol}`
+  - [x] `resyncs_total{exchange,symbol,reason}`: one counter for every out-of-sync reason (checksum, sequence, protocol, reconnect), instead of separate `checksum_failures_total` / `sequence_gaps_total`
+  - [x] `reconnects_total{exchange}`, from an observer injected into the Reconnector
+  - [x] `book_levels{exchange,symbol,side}` gauge: the size of the *local* book, carried in `BookUpdate`
+  - [x] `publish_duration_seconds{kind}` histogram and `publish_errors_total{kind}`
+- [x] `/healthz` (200 while NATS is connected, 503 otherwise) and an `ingestor healthcheck` subcommand for the distroless image. Multi-stage distroless Dockerfile, added to compose. `make up` builds it, and CI builds it too.
+- [x] Go benchmarks for applying book updates on a Coinbase-sized book. They led to storing each side worst first, so updates near the top move almost nothing, and to a bulk `Load` for snapshots.
+- [x] Found while verifying: a NATS restart drops the memory-backed `MD_BOOKS` stream. The publisher now recreates the streams when JetStream reports that no stream took a message.
+- [x] **Done when:** `make lint test` passes, and `make up` shows the ingestor healthy, both exchanges on `md.book.*` / `md.trade.*`, and the counters moving on `localhost:8080/metrics`.
 
 ### M4 — Python detector: pure domain (no IO)
-- Ingestor keepalive, so that staleness means a lost feed and not a quiet book:
-  - The throttle publishes a book again, unchanged, after `BOOK_KEEPALIVE_MS` (default 1000; 0 turns it off) without a change. It gets a new `sequence` and `published_ts`.
-  - A book that goes out of sync stops its keepalive along with its held changes.
-  - The `pipeline.Throttle` interface does not change. See the M4 amendment in ADR-001.
-- The domain has its own types (`Book`, `Level`, `Trade`) and never imports the generated Protobuf code. The mapping from Protobuf is the M5 adapter's job.
-- `BookStore` holds the latest book per (exchange, symbol); each new one replaces the old. A book older than the stored one (by `published_ts`) is ignored and reported, for the M5 out-of-order counter.
-- Keep the recent trades per book. The last trade price of each leg goes into the opportunity as context.
-- Detection: for each pair of exchanges, check buying on A's asks and selling on B's bids.
-  - Walk the book depth to get the VWAP for a configured notional. If the published levels don't cover the notional, report insufficient liquidity rather than guessing.
-  - Subtract per-exchange taker fees.
-  - Keep the opportunity if net spread ≥ threshold in bps.
-- Reject books whose `published_ts` is older than `max_staleness_ms` by the injected `Clock`.
-- An `OpportunityTracker` state machine moves each opportunity through open → update (peak spread, quantity, notional) → close (duration).
-  - An opportunity is keyed by (symbol, buy exchange, sell exchange).
-  - It closes as soon as its net spread falls below the threshold, or a leg goes stale or lacks liquidity. There is no hysteresis.
-- Tests: pytest plus **hypothesis** property tests (e.g. no opportunity when books are identical; net spread decreases as fees grow; VWAP lies between the best and worst price walked). A boundary test checks that the domain imports no IO or Protobuf modules.
-- **Done when:** `make lint test` passes; every domain component is tested with injected fakes only; and `make up` shows an unchanged book still published about once a second (`books_published_total` rising while `updates_total` stalls).
+- [x] Ingestor keepalive, so that staleness means a lost feed and not a quiet book:
+  - [x] The throttle publishes a book again, unchanged, after `BOOK_KEEPALIVE_MS` (default 1000; 0 turns it off) without a change. It gets a new `sequence` and `published_ts`.
+  - [x] A book that goes out of sync stops its keepalive along with its held changes.
+  - [x] The `pipeline.Throttle` interface does not change. See the M4 amendment in ADR-001.
+- [x] The domain has its own types (`Book`, `Level`, `Trade`) and never imports the generated Protobuf code. The mapping from Protobuf is the M5 adapter's job.
+- [x] `BookStore` holds the latest book per (exchange, symbol); each new one replaces the old. A book older than the stored one (by `published_ts`) is ignored and reported, for the M5 out-of-order counter.
+- [x] Keep the recent trades per book. The last trade price of each leg goes into the opportunity as context.
+- [x] Detection: for each pair of exchanges, check buying on A's asks and selling on B's bids.
+  - [x] Walk the book depth to get the VWAP for a configured notional. If the published levels don't cover the notional, report insufficient liquidity rather than guessing.
+  - [x] Subtract per-exchange taker fees.
+  - [x] Keep the opportunity if net spread ≥ threshold in bps.
+- [x] Reject books whose `published_ts` is older than `max_staleness_ms` by the injected `Clock`.
+- [x] An `OpportunityTracker` state machine moves each opportunity through open → update (peak spread, quantity, notional) → close (duration).
+  - [x] An opportunity is keyed by (symbol, buy exchange, sell exchange).
+  - [x] It closes as soon as its net spread falls below the threshold, or a leg goes stale or lacks liquidity. There is no hysteresis.
+- [x] Tests: pytest plus **hypothesis** property tests (e.g. no opportunity when books are identical; net spread decreases as fees grow; VWAP lies between the best and worst price walked). A boundary test checks that the domain imports no IO or Protobuf modules.
+- [x] **Done when:** `make lint test` passes; every domain component is tested with injected fakes only; and `make up` shows an unchanged book still published about once a second (`books_published_total` rising while `updates_total` stalls).
 
 ### M5 — Detector wiring and end-to-end flow
-- `ports.py` Protocols, with a JetStream adapter (nats-py, asyncio) for `MarketFeed`:
-  - Books from `md.book.>`, starting from the last message per subject so a restart has every book at once.
-  - Trades from `md.trade.>`.
-- Composition root in `main.py`; pydantic-settings for config; structlog for JSON logs. Opportunities are logged until M6 stores them.
-- Detector config: the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives. Startup fails unless every exchange has a taker fee, because the domain refuses to assume zero.
-- Prometheus metrics:
-  - `books_received_total{exchange,symbol}`, `books_out_of_order_total` (by `published_ts`, as `BookStore.put` reports it: `sequence` restarts with the ingestor)
-  - detection latency histogram
-  - `opportunities_opened_total`
-  - end-to-end lag (`now - exchange_ts`)
-- Dockerfile (uv-based), added to compose.
-- **Done when:** `make up` streams live books and trades through Go → NATS → Python, and opportunities appear in the logs and in `opportunities_opened_total`.
+- [ ] `ports.py` Protocols, with a JetStream adapter (nats-py, asyncio) for `MarketFeed`:
+  - [ ] Books from `md.book.>`, starting from the last message per subject so a restart has every book at once.
+  - [ ] Trades from `md.trade.>`.
+- [ ] Composition root in `main.py`; pydantic-settings for config; structlog for JSON logs. Opportunities are logged until M6 stores them.
+- [ ] Detector config: the notional to walk, threshold in bps, taker fee per exchange, and `MAX_STALENESS_MS`. That last one defaults to 3000, three ingestor keepalives. Startup fails unless every exchange has a taker fee, because the domain refuses to assume zero.
+- [ ] Prometheus metrics:
+  - [ ] `books_received_total{exchange,symbol}`, `books_out_of_order_total` (by `published_ts`, as `BookStore.put` reports it: `sequence` restarts with the ingestor)
+  - [ ] detection latency histogram
+  - [ ] `opportunities_opened_total`
+  - [ ] end-to-end lag (`now - exchange_ts`)
+- [ ] Dockerfile (uv-based), added to compose.
+- [ ] **Done when:** `make up` streams live books and trades through Go → NATS → Python, and opportunities appear in the logs and in `opportunities_opened_total`.
 
 ### M6 — Persistence (TimescaleDB)
-- Migrations via a dbmate container in compose:
-  - `opportunities` table: lifecycle rows with start, end, peak bps, quantity, notional, exchanges
-  - `spread_samples` hypertable
-  - `processing_stats` hypertable, for periodic rollups of books and trades received, and out-of-order books, per exchange/symbol
-- `Repository` Protocol with an asyncpg implementation; batched writes off the hot path.
-- Integration tests with testcontainers-python against a real Timescale container.
+- [ ] Migrations via a dbmate container in compose:
+  - [ ] `opportunities` table: lifecycle rows with start, end, peak bps, quantity, notional, exchanges
+  - [ ] `spread_samples` hypertable
+  - [ ] `processing_stats` hypertable, for periodic rollups of books and trades received, and out-of-order books, per exchange/symbol
+- [ ] `Repository` Protocol with an asyncpg implementation; batched writes off the hot path.
+- [ ] Integration tests with testcontainers-python against a real Timescale container.
 
 ### M7 — Observability
-- Prometheus scrapes both services.
-- Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
-- Grafana is provisioned as code:
-  - datasources: Prometheus, Loki, Timescale
-  - dashboard "Pipeline health": update rates, reconnects, lag, errors
-  - dashboard "Market": live spreads per pair, from Timescale
-  - dashboard "Opportunities": table, counts, duration distribution
-  - a logs panel
-- Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
+- [ ] Prometheus scrapes both services.
+- [ ] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
+- [ ] Grafana is provisioned as code:
+  - [ ] datasources: Prometheus, Loki, Timescale
+  - [ ] dashboard "Pipeline health": update rates, reconnects, lag, errors
+  - [ ] dashboard "Market": live spreads per pair, from Timescale
+  - [ ] dashboard "Opportunities": table, counts, duration distribution
+  - [ ] a logs panel
+- [ ] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
 
 ### M8 — Record and replay
-- Ingestor `--record` writes raw frames as NDJSON. A `replay` adapter implements `MarketSource` from a file, at original or accelerated speed.
-- A crafted fixture with known opportunities makes the demo and tests deterministic.
-- CI e2e job:
+- [ ] Ingestor `--record` writes raw frames as NDJSON. A `replay` adapter implements `MarketSource` from a file, at original or accelerated speed.
+- [ ] A crafted fixture with known opportunities makes the demo and tests deterministic.
+- [ ] CI e2e job:
   1. compose up in replay mode
   2. check that the expected opportunities exist in Postgres
 
 ### M9 — Portfolio polish
-- README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.
-- `docs/architecture.md` and ADRs (opportunity lifecycle, DI approach; ADR-001 already covers Protobuf and the throttled top-N book).
-- CI badges; benchmark results; "what I'd do next" section.
+- [ ] README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.
+- [ ] `docs/architecture.md` and ADRs (opportunity lifecycle, DI approach; ADR-001 already covers Protobuf and the throttled top-N book).
+- [ ] CI badges; benchmark results; "what I'd do next" section.
 
 ### Stretch (optional)
-- A third exchange (Binance/Bitstamp), to show adapter scalability.
-- Triangular arbitrage within one exchange.
-- OpenTelemetry traces across Go → NATS headers → Python.
-- Shared memory instead of NATS for books when both services share a host. The ingestor writes fixed-layout books into an `mmap`'d region (seqlock slot or ring buffer) and the detector reads them with no serialization or broker hop. It only pays off with an unthrottled, unbatched feed and a detector without a GIL. See "Possible improvement" in ADR-001.
-- k8s manifests / Helm chart.
+- [ ] A third exchange (Binance/Bitstamp), to show adapter scalability.
+- [ ] Triangular arbitrage within one exchange.
+- [ ] OpenTelemetry traces across Go → NATS headers → Python.
+- [ ] Shared memory instead of NATS for books when both services share a host. The ingestor writes fixed-layout books into an `mmap`'d region (seqlock slot or ring buffer) and the detector reads them with no serialization or broker hop. It only pays off with an unthrottled, unbatched feed and a detector without a GIL. See "Possible improvement" in ADR-001.
+- [ ] k8s manifests / Helm chart.
 
 ## Verification (per milestone)
 - `make lint test` passes: golangci-lint, `go test -race ./...`, ruff (check + format), ty, buf (lint + format), pytest.
