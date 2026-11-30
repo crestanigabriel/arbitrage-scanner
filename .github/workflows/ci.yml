@@ -59,6 +59,7 @@ jobs:
             python:
               - 'services/detector/**'
               - 'fixtures/contracts/**'
+              - 'deploy/migrations/**' # applied by the integration tests
               - 'deploy/detector.env' # read by a config test
               - 'deploy/docker-compose.yml' # its detector defaults are checked by a config test
               - 'Makefile'
@@ -144,6 +145,25 @@ jobs:
         run: make lint-py
       - name: Test
         run: make test-py
+
+  python-integration:
+    name: Python integration (detector)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          working-directory: services/detector
+          enable-cache: true
+      - name: Install dependencies
+        working-directory: services/detector
+        run: uv sync --locked
+      # testcontainers starts TimescaleDB and dbmate, with the images in deploy/docker-compose.yml,
+      # on the runner's Docker.
+      - name: Integration tests
+        run: make test-integration
 
   compose:
     name: Compose config
