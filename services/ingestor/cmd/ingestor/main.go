@@ -105,8 +105,8 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	log := slog.New(slog.NewJSONHandler(logOut, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	log.InfoContext(ctx, "starting",
 		"symbols", cfg.Symbols, "book_depth", cfg.BookDepth, "book_throttle", cfg.BookThrottle.String(),
-		"nats_url", cfg.NATSURL, "kraken_ws_url", cfg.KrakenWSURL, "coinbase_ws_url", cfg.CoinbaseWSURL,
-		"http_addr", cfg.HTTPAddr)
+		"book_keepalive", cfg.BookKeepalive.String(), "nats_url", cfg.NATSURL,
+		"kraken_ws_url", cfg.KrakenWSURL, "coinbase_ws_url", cfg.CoinbaseWSURL, "http_addr", cfg.HTTPAddr)
 
 	clk := clock.Real{}
 
