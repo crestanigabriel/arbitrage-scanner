@@ -79,8 +79,8 @@ Makefile       .github/workflows/ci.yml
 | M2 — Go ingestor, Kraken only | ✅ done |
 | M3 — Coinbase adapter, metrics, container | ✅ done |
 | M4 — Python detector: pure domain | ✅ done |
-| M5 — Detector wiring and end-to-end flow | ⏳ in progress |
-| M6 — Persistence (TimescaleDB) | ⬜ todo |
+| M5 — Detector wiring and end-to-end flow | ✅ done |
+| M6 — Persistence (TimescaleDB) | ⏳ in progress |
 | M7 — Observability | ⬜ todo |
 | M8 — Record and replay | ⬜ todo |
 | M9 — Portfolio polish | ⬜ todo |
