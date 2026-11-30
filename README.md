@@ -25,7 +25,7 @@ the first time a target needs them (or all at once with `make tools`). `protoc-g
 
 ```sh
 make lint test   # all linters and tests, same as CI
-make up          # build and start the local stack: NATS with JetStream, the ingestor, the detector
+make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector
 make down        # stop it
 ```
 
@@ -54,12 +54,12 @@ for a demo:
 TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
 ```
 
-To run a service from source instead, start only NATS. A container and a local run of the same
-service share a port (8080 for the ingestor, 8081 for the detector), so they can't run at the
-same time.
+To run a service from source instead, start only its dependencies: NATS, and TimescaleDB with
+its migrations applied. A container and a local run of the same service share a port (8080 for
+the ingestor, 8081 for the detector), so they can't run at the same time.
 
 ```sh
-make up-nats
+make up-deps
 make run-ingestor   # Ctrl-C stops it cleanly
 make run-detector   # in another terminal
 ```
@@ -176,10 +176,12 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 | `test`          | `test-go` (`go test -race`) + `test-py` (pytest)                    |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
-| `up-nats`       | Start only NATS, for `make run-ingestor` and `make run-detector`    |
-| `down`          | Stop the local stack                                                |
-| `run-ingestor`  | Run the ingestor locally with `deploy/ingestor.env` (needs `make up-nats`) |
-| `run-detector`  | Run the detector locally with `deploy/detector.env` (needs NATS and the ingestor) |
+| `up-deps`       | Start NATS and TimescaleDB and apply migrations, for `make run-*`   |
+| `down`          | Stop the local stack (volumes are kept)                             |
+| `migrate`       | Apply pending migrations from `deploy/migrations` with dbmate        |
+| `psql`          | Open `psql` on the local TimescaleDB                                |
+| `run-ingestor`  | Run the ingestor locally with `deploy/ingestor.env` (needs `make up-deps`) |
+| `run-detector`  | Run the detector locally with `deploy/detector.env` (needs `make up-deps` and the ingestor) |
 | `gen`           | Regenerate Go and Python code from `proto/` (commit the result)     |
 | `breaking`      | `buf breaking` against `BREAKING_REF` (default `main`)              |
 | `tools`         | Install pinned tool binaries into `./bin`                           |
@@ -193,7 +195,7 @@ proto/               Protobuf contracts shared by both services (see ADR-001)
 services/ingestor/   Go module: exchange adapters → maintained books + trades → NATS
 services/detector/   Python (uv): consumes books and trades, detects and tracks opportunities
 fixtures/            test data shared across services (Protobuf golden files)
-deploy/              docker-compose (NATS, ingestor, detector), their env files and, later, migrations and observability config
+deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector), env files, SQL migrations (dbmate) and, later, observability config
 docs/                roadmap, architecture principles, ADRs
 scripts/             repo tooling (commit message check, env file loader for `make run-*`)
 .githooks/           git hooks, enabled with `make hooks`

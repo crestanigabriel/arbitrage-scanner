@@ -18,6 +18,39 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Local development credentials only: the port is published on localhost.
+  timescale:
+    image: timescale/timescaledb:2.32.1-pg18
+    environment:
+      POSTGRES_USER: arbscanner
+      POSTGRES_PASSWORD: arbscanner
+      POSTGRES_DB: arbscanner
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "5432:5432" # PostgreSQL, for `make psql`, `make run-detector` and Grafana in M7
+    volumes:
+      # PostgreSQL 18 images keep PGDATA under a versioned directory below this one.
+      - timescale-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "arbscanner", "-d", "arbscanner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  # Applies deploy/migrations, then exits. The detector starts only after it succeeds.
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2.38.2
+    command: ["--wait", "--no-dump-schema", "--migrations-dir", "/db/migrations", "up"]
+    environment:
+      DATABASE_URL: postgres://arbscanner:arbscanner@timescale:5432/arbscanner?sslmode=disable
+    volumes:
+      - ./migrations:/db/migrations:ro
+    depends_on:
+      timescale:
+        condition: service_healthy
+
   ingestor:
     build: ../services/ingestor
     image: arbscanner-ingestor:dev
@@ -45,6 +78,7 @@ services:
     env_file: detector.env
     environment:
       NATS_URL: nats://nats:4222 # the compose service, not localhost
+      DATABASE_URL: postgres://arbscanner:arbscanner@timescale:5432/arbscanner?sslmode=disable
       # A value set in the shell wins over detector.env, for a demo with opportunities:
       #   TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
       # A bare key would unset the variable when the shell has none, so each repeats its
@@ -56,6 +90,8 @@ services:
       # The ingestor creates the streams the detector reads.
       ingestor:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "8081:8081" # /metrics
     # The image's HEALTHCHECK runs `detector healthcheck`. It is repeated here so that
@@ -70,3 +106,4 @@ services:
 
 volumes:
   nats-data:
+  timescale-data:

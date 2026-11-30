@@ -200,10 +200,11 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] **Done when:** `make up` streams live books and trades through Go → NATS → Python, and opportunities appear in the logs and in `opportunities_opened_total`. With real fees they are rare, so the demo is `TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up`.
 
 ### M6 — Persistence (TimescaleDB)
-- [ ] Migrations via a dbmate container in compose:
-  - [ ] `opportunities` table: lifecycle rows with start, end, peak bps, quantity, notional, exchanges
-  - [ ] `spread_samples` hypertable
-  - [ ] `processing_stats` hypertable, for periodic rollups of books and trades received, and out-of-order books, per exchange/symbol
+- [x] Migrations via a dbmate container in compose. `timescale` (`timescale/timescaledb:2.32.1-pg18`, volume `timescale-data`) and a one-shot `migrate` service (`ghcr.io/amacneil/dbmate:2.38.2`) applying `deploy/migrations/`; the detector starts once `migrate` has succeeded. `make up-deps` (replacing `up-nats`) starts NATS and the database and migrates, for `make run-*`; `make migrate` and `make psql` too. All decimals are `numeric`, never floats:
+  - [x] `opportunities` table: lifecycle rows with start, end, peak bps, quantity, notional, exchanges. The domain gives an opportunity no id, so the key is the pair and `opened_at`. `closed_at` and `close_reason` are set together (a CHECK). Kept forever.
+  - [x] `spread_samples` hypertable: one row per pair per second, with the outcome (`spread`, `stale`, `insufficient_liquidity`) and, for a spread, its bps, quantity, notional and VWAPs.
+  - [x] `processing_stats` hypertable, for periodic rollups of books and trades received, and out-of-order books, per exchange/symbol
+  - [x] Both hypertables use one-day chunks, move to the columnstore (compressed) after 1 day and are dropped after 30 days, by Timescale policies created in the migrations.
 - [ ] `Repository` Protocol with an asyncpg implementation; batched writes off the hot path.
 - [ ] Integration tests with testcontainers-python against a real Timescale container.
 

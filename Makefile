@@ -42,7 +42,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py fmt up up-nats down run-ingestor run-detector gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -78,16 +78,23 @@ fmt: $(GOLANGCI_LINT) $(BUF) ## Auto-format Go, Python and protobuf code
 up: ## Build and start the local stack (waits for healthchecks)
 	$(COMPOSE) up -d --wait --build
 
-up-nats: ## Start only NATS, for `make run-ingestor` and `make run-detector`
-	$(COMPOSE) up -d --wait nats
+up-deps: ## Start NATS and TimescaleDB and apply migrations, for `make run-ingestor` and `make run-detector`
+	$(COMPOSE) up -d --wait nats timescale
+	$(COMPOSE) run --rm migrate
 
 down: ## Stop the local stack
 	$(COMPOSE) down
 
-run-ingestor: ## Run the ingestor locally with INGESTOR_ENV (default deploy/ingestor.env); needs NATS (`make up-nats`)
+migrate: ## Apply pending database migrations (deploy/migrations) with dbmate; needs TimescaleDB running
+	$(COMPOSE) run --rm migrate
+
+psql: ## Open psql on the local TimescaleDB
+	$(COMPOSE) exec timescale psql -U arbscanner arbscanner
+
+run-ingestor: ## Run the ingestor locally with INGESTOR_ENV (default deploy/ingestor.env); needs NATS (`make up-deps`)
 	cd $(INGESTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(INGESTOR_ENV)) go run ./cmd/ingestor
 
-run-detector: ## Run the detector locally with DETECTOR_ENV (default deploy/detector.env); needs NATS and the ingestor
+run-detector: ## Run the detector locally with DETECTOR_ENV (default deploy/detector.env); needs `make up-deps` and the ingestor
 	cd $(DETECTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(DETECTOR_ENV)) uv run --locked detector
 
 gen: $(BUF) $(PROTOC_STAMP) ## Generate Go and Python code from the protobuf schema
