@@ -27,7 +27,7 @@ What makes this stand out from a toy project:
 
 Working mode: one milestone at a time, each reviewed before the next starts.
 
-## Monorepo layout (target)
+## Monorepo layout
 ```
 proto/arbscanner/marketdata/v1/*.proto   buf.yaml, buf.gen.yaml at the root (Go + Python codegen)
 services/ingestor/                 Go module
@@ -86,7 +86,7 @@ Makefile       .github/workflows/ci.yml
 | M6 — Persistence (TimescaleDB) | ✅ done |
 | M7 — Observability | ✅ done |
 | M8 — Record and replay | ✅ done |
-| M9 — Portfolio polish | ⏳ in progress |
+| M9 — Portfolio polish | ✅ done |
 
 Each feature below is a checkbox, ticked in the same change that implements it. A milestone is
 done when every box, including its **Done when**, is ticked and the milestone has been reviewed.
