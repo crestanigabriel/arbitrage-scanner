@@ -163,7 +163,14 @@ def test_grafana_reads_every_table_and_writes_none(db: Timescale) -> None:
 
     run(db, scenario)
     # Compress both chunks, as the columnstore policy does after a day: grants reach them too.
-    compressed = db.query("SELECT compress_chunk(c) FROM show_chunks('spread_samples') c")
+    # The samples are days old, so the policy's own job may have compressed some already.
+    db.query(
+        "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('spread_samples') c"
+    )
+    compressed = db.query(
+        "SELECT chunk_name FROM timescaledb_information.chunks"
+        " WHERE hypertable_name = 'spread_samples' AND is_compressed"
+    )
     assert len(compressed) == 2
 
     async def as_grafana() -> None:
