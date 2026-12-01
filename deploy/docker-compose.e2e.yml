@@ -1,0 +1,31 @@
+# The e2e check (`make e2e`, scripts/e2e.sh), on top of docker-compose.yml and
+# docker-compose.replay.yml. It runs as its own compose project, arbscanner-e2e, so it never
+# touches the data of a dev stack, and publishes no ports, so it runs beside one.
+services:
+  nats:
+    ports: !reset []
+  timescale:
+    ports: !reset []
+  ingestor:
+    ports: !reset []
+    environment:
+      # The recording and the configuration fixtures/recordings/demo.expected was computed for,
+      # whatever the shell sets.
+      REPLAY_FILE: /recordings/demo.ndjson
+      REPLAY_SPEED: "1"
+  detector:
+    ports: !reset []
+    environment:
+      TAKER_FEE_BPS: kraken:40,coinbase:60
+      THRESHOLD_BPS: "0"
+      NOTIONAL: "10000"
+      MAX_STALENESS_MS: "3000"
+  # Not started by the check, but kept off the host ports too in case they are.
+  prometheus:
+    ports: !reset []
+  loki:
+    ports: !reset []
+  alloy:
+    ports: !reset []
+  grafana:
+    ports: !reset []

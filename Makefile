@@ -44,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -99,6 +99,12 @@ fmt: $(GOLANGCI_LINT) $(BUF) ## Auto-format Go, Python and protobuf code
 
 up: ## Build and start the local stack (waits for healthchecks)
 	$(COMPOSE) up -d --wait --build
+
+up-replay: ## Build and start the local stack on the demo recording instead of the live exchanges (REPLAY, REPLAY_SPEED: see deploy/docker-compose.replay.yml)
+	$(COMPOSE) -f deploy/docker-compose.replay.yml up -d --wait --build
+
+e2e: ## Replay the demo recording through the whole pipeline, in a separate compose project, and check the opportunities stored
+	sh scripts/e2e.sh
 
 up-deps: ## Start NATS and TimescaleDB and apply migrations, for `make run-ingestor` and `make run-detector`
 	$(COMPOSE) up -d --wait nats timescale

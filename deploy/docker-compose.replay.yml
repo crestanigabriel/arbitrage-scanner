@@ -1,0 +1,14 @@
+# Replay mode, on top of docker-compose.yml: the ingestor replays a recording from
+# fixtures/recordings, in a loop, instead of connecting to the exchanges. Everything downstream
+# (NATS, the detector, the database, Grafana) runs as it does live. `make up-replay` uses it.
+#
+# The default recording is the demo, which makes three opportunities every 48 s with the real
+# fees. Another one, such as a `make record` capture, and another speed:
+#   REPLAY=live-20261201T120000Z.ndjson.gz REPLAY_SPEED=2 make up-replay
+services:
+  ingestor:
+    environment:
+      REPLAY_FILE: /recordings/${REPLAY:-demo.ndjson}
+      REPLAY_SPEED: ${REPLAY_SPEED:-1}
+    volumes:
+      - ../fixtures/recordings:/recordings:ro
