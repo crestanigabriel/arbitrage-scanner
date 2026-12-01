@@ -184,7 +184,7 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	if err != nil {
 		return err
 	}
-	sources := []exchange.MarketSource{f.source(krakenSource), f.source(coinbaseSource)}
+	sources := []exchange.MarketSource{f.source(kraken.Exchange, krakenSource), f.source(coinbase.Exchange, coinbaseSource)}
 
 	bookThrottle := throttle.New[pipeline.BookKey, exchange.BookUpdate](clk, cfg.BookThrottle, cfg.BookKeepalive)
 	pipe := pipeline.New(publisher, bookThrottle, m, clk, uint32(cfg.BookDepth), log) //nolint:gosec // 1-100, validated by config
@@ -230,8 +230,8 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 // (RECORD_FILE), or replayed from a recording (REPLAY_FILE).
 type feed struct {
 	dialer func(exchange string, readLimit int64) exchange.Dialer
-	url    func(liveURL string) string                       // what the Reconnector dials and logs
-	source func(exchange.MarketSource) exchange.MarketSource // wraps each adapter
+	url    func(liveURL string) string                                            // what the Reconnector dials and logs
+	source func(exchange string, src exchange.MarketSource) exchange.MarketSource // wraps each adapter
 	close  func()
 }
 
@@ -239,7 +239,7 @@ func newFeed(cfg config.Config, clk clock.Clock, log *slog.Logger) (feed, error)
 	f := feed{
 		dialer: func(_ string, readLimit int64) exchange.Dialer { return ws.Dialer{ReadLimit: readLimit} },
 		url:    func(u string) string { return u },
-		source: func(src exchange.MarketSource) exchange.MarketSource { return src },
+		source: func(_ string, src exchange.MarketSource) exchange.MarketSource { return src },
 		close:  func() {},
 	}
 	switch {
@@ -264,14 +264,18 @@ func newFeed(cfg config.Config, clk clock.Clock, log *slog.Logger) (feed, error)
 		if err != nil {
 			return feed{}, err
 		}
+		tl, err := replay.NewTimeline(clk.Now(), summary.First, summary.Last, cfg.ReplaySpeed, replayGap)
+		if err != nil {
+			return feed{}, err
+		}
+		// One Dialer per exchange: it serves the adapter's connections, and tells Rebase which
+		// pass the adapter's events come from.
+		dialers := make(map[string]*replay.Dialer)
 		for _, ex := range []string{kraken.Exchange, coinbase.Exchange} {
 			if !slices.Contains(summary.Exchanges, ex) {
 				return feed{}, fmt.Errorf("replay: %s has no %s entries", cfg.ReplayFile, ex)
 			}
-		}
-		tl, err := replay.NewTimeline(clk.Now(), summary.First, summary.Last, cfg.ReplaySpeed, replayGap)
-		if err != nil {
-			return feed{}, err
+			dialers[ex] = replay.NewDialer(ex, file, tl, clk)
 		}
 		log.Info("replaying", "file", cfg.ReplayFile, "speed", cfg.ReplaySpeed,
 			"recorded_from", summary.First, "recorded_to", summary.Last, "pass", tl.Period().String())
@@ -279,9 +283,11 @@ func newFeed(cfg config.Config, clk clock.Clock, log *slog.Logger) (feed, error)
 			log.Warn("recording ends part-way through an entry, as when the recorder is killed: replaying up to its last whole entry",
 				"file", cfg.ReplayFile)
 		}
-		f.dialer = func(ex string, _ int64) exchange.Dialer { return replay.NewDialer(ex, file, tl, clk) }
+		f.dialer = func(ex string, _ int64) exchange.Dialer { return dialers[ex] }
 		f.url = func(string) string { return "replay:" + cfg.ReplayFile }
-		f.source = func(src exchange.MarketSource) exchange.MarketSource { return replay.Rebase(src, tl, clk) }
+		f.source = func(ex string, src exchange.MarketSource) exchange.MarketSource {
+			return replay.Rebase(src, tl, dialers[ex])
+		}
 	}
 	return f, nil
 }

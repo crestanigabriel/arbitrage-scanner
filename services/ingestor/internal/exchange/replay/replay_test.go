@@ -45,14 +45,8 @@ func TestTimeline(t *testing.T) {
 			t.Errorf("Due(+%v, %d) = +%v, want +%v", d.recorded, d.pass, got.Sub(start), d.want)
 		}
 	}
-	passes := map[time.Duration]int{-time.Hour: 0, 0: 0, 21 * time.Second: 0, 22 * time.Second: 1, 100 * time.Second: 4}
-	for now, want := range passes {
-		if got := tl.PassAt(start.Add(now)); got != want {
-			t.Errorf("PassAt(+%v) = %d, want %d", now, got, want)
-		}
-	}
 	// An exchange time 1 s before the entry that carried it stays 0.5 s before it in pass 1.
-	if got := tl.Rebase(rec0.Add(9*time.Second), start.Add(27*time.Second)); !got.Equal(start.Add(26500 * time.Millisecond)) {
+	if got := tl.Rebase(rec0.Add(9*time.Second), 1); !got.Equal(start.Add(26500 * time.Millisecond)) {
 		t.Errorf("Rebase() = +%v, want +26.5s", got.Sub(start))
 	}
 	// Dues are wall times: a timer armed with due.Sub(now) then fires at the wall time of due,
@@ -64,7 +58,7 @@ func TestTimeline(t *testing.T) {
 	if due := monotonic.Due(rec0, 0); strings.Contains(due.String(), " m=") {
 		t.Errorf("Due() = %v carries a monotonic clock reading", due)
 	}
-	if got := tl.Rebase(time.Time{}, start); !got.IsZero() {
+	if got := tl.Rebase(time.Time{}, 1); !got.IsZero() {
 		t.Errorf("Rebase(zero) = %v, want zero", got)
 	}
 
@@ -171,6 +165,7 @@ func TestDialerReplaysEachConnectionAndLoops(t *testing.T) {
 
 		c := dial(t, d, start, 0)
 		read(t, c, start, `"k1"`, time.Second)
+		passIs(t, d, 0)
 		if err := c.Write(t.Context(), []byte("subscribe")); err != nil {
 			t.Errorf("Write() error = %v", err)
 		}
@@ -185,12 +180,46 @@ func TestDialerReplaysEachConnectionAndLoops(t *testing.T) {
 		readEnd(t, c) // the end of the recording
 		_ = c.Close()
 
-		// The next pass starts 8 s after the first.
+		// The next pass starts 8 s after the first. Its events belong to it from its first frame.
 		c = dial(t, d, start, 8*time.Second)
+		passIs(t, d, 0)
 		read(t, c, start, `"k1"`, 9*time.Second)
+		passIs(t, d, 1)
 		if m.opens != 3 { // the timeline's scan, then one per pass
 			t.Errorf("opened the recording %d times, want 3", m.opens)
 		}
+	})
+}
+
+func passIs(t *testing.T, d *replay.Dialer, want int) {
+	t.Helper()
+	if got := d.Pass(); got != want {
+		t.Errorf("Pass() = %d, want %d", got, want)
+	}
+}
+
+// A replay running late, past the gap between passes, still reads the end of a pass as that
+// pass: Rebase must not move it into the next one.
+func TestPassFollowsTheFramesNotTheClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMemory().
+			connect("kraken", 0).
+			frame("kraken", time.Second, `"k1"`).
+			frame("kraken", 2*time.Second, `"k2"`)
+		start := time.Now()
+		d := replay.NewDialer("kraken", m, m.timeline(t, time.Second), clock.Real{}) // a pass is 2 s + 1 s
+
+		c := dial(t, d, start, 0)
+		read(t, c, start, `"k1"`, time.Second)
+		time.Sleep(4 * time.Second) // held up until +5 s, in the second pass's time
+		read(t, c, start, `"k2"`, 5*time.Second)
+		passIs(t, d, 0)
+		readEnd(t, c)
+		_ = c.Close()
+
+		c = dial(t, d, start, 5*time.Second) // pass 1's connect was due at +3 s
+		read(t, c, start, `"k1"`, 5*time.Second)
+		passIs(t, d, 1)
 	})
 }
 
@@ -248,6 +277,11 @@ func TestDialFailsForAnExchangeNotRecorded(t *testing.T) {
 	}
 }
 
+// fixedPass is a PassSource that always tells the same pass.
+type fixedPass int
+
+func (p fixedPass) Pass() int { return int(p) }
+
 // scripted is a MarketSource that emits fixed events.
 type scripted []exchange.Event
 
@@ -265,13 +299,15 @@ func TestRebase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(12 * time.Second) // in pass 1, which starts at +11 s
+		// Pass 1 starts at +11 s. The wall clock is in pass 2 already, but the events come from
+		// pass 1's frames, which the replay serves late: they stay in pass 1.
+		time.Sleep(25 * time.Second)
 		received := time.Now()
 		src := replay.Rebase(scripted{
 			exchange.BookUpdate{Exchange: "kraken", ExchangeTime: rec0.Add(time.Second), ReceivedTime: received},
 			exchange.Trade{Exchange: "kraken", TradeID: "42", ExchangeTime: rec0.Add(2 * time.Second), ReceivedTime: received},
 			exchange.BookReset{Exchange: "kraken", Reason: exchange.ResetReconnect},
-		}, tl, clock.Real{})
+		}, tl, fixedPass(1))
 
 		out := make(chan exchange.Event, 3)
 		if err := src.Run(t.Context(), out); err == nil || err.Error() != "done" {

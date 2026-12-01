@@ -79,6 +79,9 @@ A `MarketSource` decorator, `replay.Rebase`, makes replayed events look current:
   lag rather than the recording's age.
 - Trade ids get the pass number, or JetStream's 2-minute duplicate window would drop the next
   pass's trades.
+- The pass is the one the frames came from, which each exchange's replay `Dialer` reports, not
+  the one the clock is in. A replay that falls behind by more than the gap between passes still
+  rebases the end of a pass into that pass, and its trades don't take the next pass's ids.
 
 Receive and publish times need nothing: the ingestor stamps them with its clock, as it does live.
 

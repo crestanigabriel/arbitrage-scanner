@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/clock"
@@ -70,21 +71,13 @@ func (t Timeline) Due(recorded time.Time, pass int) time.Time {
 	return t.start.Add(time.Duration(pass)*t.Period() + t.scale(recorded.Sub(t.first)))
 }
 
-// PassAt returns the pass being replayed at now.
-func (t Timeline) PassAt(now time.Time) int {
-	if now.Before(t.start) {
-		return 0
-	}
-	return int(now.Sub(t.start) / t.Period())
-}
-
-// Rebase moves a recorded time into the pass being replayed at now. Exchange timestamps go
-// through it, so that a replay's lag is the recorded lag, not the recording's age.
-func (t Timeline) Rebase(recorded, now time.Time) time.Time {
+// Rebase moves a recorded time into pass. Exchange timestamps go through it, so that a
+// replay's lag is the recorded lag (divided by the speed), not the recording's age.
+func (t Timeline) Rebase(recorded time.Time, pass int) time.Time {
 	if recorded.IsZero() {
 		return recorded
 	}
-	return t.Due(recorded, t.PassAt(now))
+	return t.Due(recorded, pass)
 }
 
 // Opener opens a recording from its start. recording.File implements it.
@@ -112,9 +105,18 @@ type Dialer struct {
 	rd      *recording.Reader
 	pass    int              // of the entries rd returns
 	pending *recording.Entry // the connect entry a Conn stopped at
+
+	read atomic.Int64 // the pass of the last frame a Conn returned
 }
 
-var _ exchange.Dialer = (*Dialer)(nil)
+var (
+	_ exchange.Dialer = (*Dialer)(nil)
+	_ PassSource      = (*Dialer)(nil)
+)
+
+// Pass implements PassSource: the pass of the last frame read from the Dialer's Conns. It moves
+// on with the first frame of a pass, not when the next pass is dialed.
+func (d *Dialer) Pass() int { return int(d.read.Load()) }
 
 // NewDialer returns a Dialer of the exchange's connections in the recording opener opens.
 func NewDialer(exchangeName string, opener Opener, tl Timeline, clk clock.Clock) *Dialer {
@@ -226,6 +228,7 @@ func (c *Conn) Read(ctx context.Context) ([]byte, error) {
 	if err := wait(ctx, c.d.clock, c.d.timeline.Due(e.Time, c.pass)); err != nil {
 		return nil, err // the connection is over; the next Dial skips the rest of it
 	}
+	c.d.read.Store(int64(c.pass))
 	return e.Frame, nil
 }
 
@@ -274,20 +277,32 @@ func (c *Conn) Close() error {
 	return nil
 }
 
-// Rebase wraps src so that what it emits looks like it happened in the pass being replayed:
+// PassSource tells which pass of the recording a source's events come from. The replay Dialer
+// that feeds the source implements it.
+type PassSource interface {
+	// Pass is the pass of the frame read last.
+	Pass() int
+}
+
+// Rebase wraps src so that what it emits looks like it happened in the pass it was replayed
+// in, as passes tells:
 //   - The exchange time of every book and trade moves into the pass (Timeline.Rebase). The
 //     other times are already the replay's own: the adapters stamp received times with the
 //     clock, and the pipeline stamps publish times.
 //   - Trade ids get the pass number. Every pass replays the same trades, and JetStream would
 //     otherwise drop them as duplicates of the previous pass's.
-func Rebase(src exchange.MarketSource, tl Timeline, clk clock.Clock) exchange.MarketSource {
-	return &rebased{src: src, timeline: tl, clock: clk}
+//
+// The pass comes from the frames, not from the clock: a replay running late, past the gap
+// between passes, still rebases the end of a pass into that pass, and its trades never take
+// the next pass's ids.
+func Rebase(src exchange.MarketSource, tl Timeline, passes PassSource) exchange.MarketSource {
+	return &rebased{src: src, timeline: tl, passes: passes}
 }
 
 type rebased struct {
 	src      exchange.MarketSource
 	timeline Timeline
-	clock    clock.Clock
+	passes   PassSource
 }
 
 // Run implements exchange.MarketSource.
@@ -306,14 +321,14 @@ func (r *rebased) Run(ctx context.Context, out chan<- exchange.Event) error {
 }
 
 func (r *rebased) rebase(ev exchange.Event) exchange.Event {
-	now := r.clock.Now()
+	pass := r.passes.Pass()
 	switch ev := ev.(type) {
 	case exchange.BookUpdate:
-		ev.ExchangeTime = r.timeline.Rebase(ev.ExchangeTime, now)
+		ev.ExchangeTime = r.timeline.Rebase(ev.ExchangeTime, pass)
 		return ev
 	case exchange.Trade:
-		ev.ExchangeTime = r.timeline.Rebase(ev.ExchangeTime, now)
-		ev.TradeID = fmt.Sprintf("%s.pass%d", ev.TradeID, r.timeline.PassAt(now))
+		ev.ExchangeTime = r.timeline.Rebase(ev.ExchangeTime, pass)
+		ev.TradeID = fmt.Sprintf("%s.pass%d", ev.TradeID, pass)
 		return ev
 	default:
 		return ev
