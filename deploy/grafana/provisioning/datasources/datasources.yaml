@@ -1,0 +1,42 @@
+# Grafana's datasources, provisioned at startup. The dashboards refer to them by these uids.
+apiVersion: 1
+
+# Removes datasources that an earlier version of this file provisioned, if renamed or dropped.
+prune: true
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # The scrape interval, so that $__rate_interval always spans enough samples.
+      timeInterval: 5s
+    editable: false
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+
+  # As the read-only `grafana` role (deploy/migrations/*_grafana_reader.sql). Local-only
+  # credentials, like the rest of docker-compose.yml.
+  - name: Timescale
+    uid: timescale
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: timescale:5432
+    user: grafana
+    jsonData:
+      database: arbscanner
+      sslmode: disable
+      postgresVersion: 1500
+      # $__timeGroup uses time_bucket.
+      timescaledb: true
+    secureJsonData:
+      password: grafana
+    editable: false

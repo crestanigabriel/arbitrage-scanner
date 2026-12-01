@@ -1,0 +1,13 @@
+# Loads every dashboard in deploy/grafana/dashboards, mounted at /etc/grafana/dashboards. Edit
+# the JSON files, not the dashboards in the UI: Grafana refuses to save provisioned ones.
+apiVersion: 1
+
+providers:
+  - name: arbitrage-scanner
+    folder: Arbitrage scanner
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 10
+    options:
+      path: /etc/grafana/dashboards

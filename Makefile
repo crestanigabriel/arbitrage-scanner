@@ -74,11 +74,20 @@ lint-proto: $(BUF) ## Lint and format-check the protobuf schema (buf)
 
 # Runs each tool from the image deploy/docker-compose.yml pins, so it needs Docker but nothing
 # installed. Kept out of `lint`, which needs no Docker.
-lint-deploy: ## Check the observability config in Docker: Prometheus config, alert rule tests, Alloy
+# The uids of deploy/grafana/provisioning/datasources/datasources.yaml.
+DASHBOARD_DATASOURCES := ["prometheus", "loki", "timescale"]
+
+lint-deploy: ## Check the observability config: Prometheus, alert rule tests, Alloy (in Docker), dashboards (jq)
 	$(COMPOSE) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
 	$(COMPOSE) run --rm --no-deps --entrypoint promtool -w /etc/prometheus/tests prometheus test rules arbscanner_test.yml
 	$(COMPOSE) run --rm --no-deps alloy validate /etc/alloy/config.alloy
 	$(COMPOSE) run --rm --no-deps -T alloy fmt /etc/alloy/config.alloy | diff -u deploy/alloy/config.alloy -
+	@for f in deploy/grafana/dashboards/*.json; do \
+		echo "checking $$f"; \
+		jq -e --argjson ok '$(DASHBOARD_DATASOURCES)' \
+			'[.. | objects | .datasource? | objects | .uid] | all(. as $$u | $$ok | index($$u))' \
+			"$$f" > /dev/null || { echo "$$f: invalid JSON or a datasource uid not in $(DASHBOARD_DATASOURCES)"; exit 1; }; \
+	done
 
 fmt: $(GOLANGCI_LINT) $(BUF) ## Auto-format Go, Python and protobuf code
 	cd $(INGESTOR) && $(GOLANGCI_LINT) fmt ./...

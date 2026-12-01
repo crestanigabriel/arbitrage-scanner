@@ -222,12 +222,12 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 ### M7 — Observability
 - [x] Prometheus scrapes both services.
 - [x] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
-- [ ] Grafana is provisioned as code:
-  - [ ] datasources: Prometheus, Loki, Timescale
-  - [ ] dashboard "Pipeline health": update rates, reconnects, lag, errors
-  - [ ] dashboard "Market": live spreads per pair, from Timescale
-  - [ ] dashboard "Opportunities": table, counts, duration distribution
-  - [ ] a logs panel
+- [x] Grafana is provisioned as code:
+  - [x] datasources: Prometheus, Loki, Timescale
+  - [x] dashboard "Pipeline health": update rates, reconnects, lag, errors
+  - [x] dashboard "Market": live spreads per pair, from Timescale
+  - [x] dashboard "Opportunities": table, counts, duration distribution
+  - [x] a logs panel
 - [x] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
 
 ### M8 — Record and replay
