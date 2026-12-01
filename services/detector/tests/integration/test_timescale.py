@@ -161,12 +161,19 @@ def test_grafana_reads_every_table_and_writes_none(db: Timescale) -> None:
         await repo.insert_spread_samples([sample_row(T0), sample_row(T0 + timedelta(days=1))])
         await repo.insert_processing_stats([stats_row()])
 
-    run(db, scenario)
     # Compress both chunks, as the columnstore policy does after a day: grants reach them too.
-    # The samples are days old, so the policy's own job may have compressed some already.
-    db.query(
-        "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('spread_samples') c"
+    # The samples are days old, so the policy's own job would compress them too, and racing it
+    # fails even with if_not_compressed (between the check and the compression). Pause it.
+    policy = (
+        "SELECT alter_job(job_id, scheduled => {}) FROM timescaledb_information.jobs"
+        " WHERE hypertable_name = 'spread_samples' AND proc_name = 'policy_compression'"
     )
+    db.query(policy.format("false"))
+    try:
+        run(db, scenario)
+        db.query("SELECT compress_chunk(c) FROM show_chunks('spread_samples') c")
+    finally:
+        db.query(policy.format("true"))
     compressed = db.query(
         "SELECT chunk_name FROM timescaledb_information.chunks"
         " WHERE hypertable_name = 'spread_samples' AND is_compressed"
