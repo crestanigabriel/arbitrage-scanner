@@ -44,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration bench pipeline-stats lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration bench pipeline-stats lint-deploy fmt up up-replay e2e screenshots up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -113,6 +113,9 @@ up-replay: ## Build and start the local stack on the demo recording instead of t
 
 e2e: ## Replay the demo recording through the whole pipeline, in a separate compose project, and check the opportunities stored
 	sh scripts/e2e.sh
+
+screenshots: ## Capture the README's dashboard screenshots and demo GIF into docs/images, from the stack on the demo recording (MIN_UPTIME)
+	sh scripts/screenshots.sh
 
 up-deps: ## Start NATS and TimescaleDB and apply migrations, for `make run-ingestor` and `make run-detector`
 	$(COMPOSE) up -d --wait nats timescale

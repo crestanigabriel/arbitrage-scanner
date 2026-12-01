@@ -263,7 +263,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [ ] CI badges; benchmark results; "what I'd do next" section.
   - [x] `make bench`: Go benchmarks of the Kraken checksum, decimal parsing and the throttle, next to the book's; Python benchmarks (pytest-benchmark) of decoding a book, the VWAP walk, and a scan with its tracking. `make test` runs the Python ones once, untimed, so they can't rot.
   - [x] `make pipeline-stats`: p50/p99 of the end-to-end lag, JetStream publish latency and detection time per book, and the throughput, from the stack's Prometheus. Measured on the live feeds: on a recording the lag is the recorded one.
-- [ ] `make screenshots`: captures the three dashboards and a GIF of one demo pass into `docs/images/`, from the replay stack, in Docker.
+- [x] `make screenshots`: captures the three dashboards and a GIF of one demo pass on Market into `docs/images/`, from the stack on the demo recording, with Playwright and ffmpeg in containers at pinned versions.
 - [ ] **Done when:** the README opens with badges, the GIF, a pitch, an architecture diagram, a quickstart and the design decisions, and has performance results and next steps; `docs/architecture.md` and ADR-004/005 exist; `make bench`, `make pipeline-stats` and `make screenshots` work; `make lint test` and CI are green.
 
 ### Stretch (optional)

@@ -8,3 +8,7 @@ services/detector/src/arbscanner/** linguist-generated=true
 
 # Protobuf golden files written by `go test ./internal/contract -update`.
 *.binpb binary
+
+# The README's images, written by `make screenshots`.
+*.png binary
+*.gif binary
