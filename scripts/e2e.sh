@@ -39,7 +39,9 @@ want=$(grep -v -e '^#' -e '^$' "$expected")
 
 started=$(date +%s)
 while :; do
-	got=$($compose exec -T timescale psql -U arbscanner -d arbscanner -tA -c "$query")
+	# A failing query (the database restarting, say) counts as nothing stored yet: the loop
+	# retries, and the timeout prints the logs.
+	got=$($compose exec -T timescale psql -U arbscanner -d arbscanner -tA -c "$query") || got=""
 	missing=$(printf '%s\n' "$want" | while IFS= read -r row; do
 		printf '%s\n' "$got" | grep -qxF "$row" || printf '%s\n' "$row"
 	done)
