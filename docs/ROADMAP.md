@@ -261,6 +261,10 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [ ] README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.
 - [ ] `docs/architecture.md` and ADRs (opportunity lifecycle, DI approach; ADR-001 already covers Protobuf and the throttled top-N book).
 - [ ] CI badges; benchmark results; "what I'd do next" section.
+  - [x] `make bench`: Go benchmarks of the Kraken checksum, decimal parsing and the throttle, next to the book's; Python benchmarks (pytest-benchmark) of decoding a book, the VWAP walk, and a scan with its tracking. `make test` runs the Python ones once, untimed, so they can't rot.
+  - [ ] `make pipeline-stats`: p50/p99 of the end-to-end lag, detection time and publish latency from Prometheus, measured on the live feeds.
+- [ ] `make screenshots`: captures the three dashboards and a GIF of one demo pass into `docs/images/`, from the replay stack, in Docker.
+- [ ] **Done when:** the README opens with badges, the GIF, a pitch, an architecture diagram, a quickstart and the design decisions, and has performance results and next steps; `docs/architecture.md` and ADR-004/005 exist; `make bench`, `make pipeline-stats` and `make screenshots` work; `make lint test` and CI are green.
 
 ### Stretch (optional)
 - [ ] A third exchange (Binance/Bitstamp), to show adapter scalability.

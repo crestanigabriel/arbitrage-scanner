@@ -44,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration bench lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -69,6 +69,11 @@ test-py: ## Run Python unit tests
 
 test-integration: ## Run the detector's integration tests against TimescaleDB in Docker (testcontainers)
 	cd $(DETECTOR) && uv run --locked pytest -m integration
+
+# `make test` runs the Python benchmarks once, untimed (--benchmark-disable), so they can't rot.
+bench: ## Run the Go and Python micro-benchmarks
+	cd $(INGESTOR) && go test -run '^$$' -bench . -benchmem ./...
+	cd $(DETECTOR) && uv run --locked pytest tests/bench --benchmark-enable --benchmark-only --benchmark-columns=min,median,mean,rounds
 
 lint-proto: $(BUF) ## Lint and format-check the protobuf schema (buf)
 	$(BUF) lint
