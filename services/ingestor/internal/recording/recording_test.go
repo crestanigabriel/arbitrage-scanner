@@ -2,9 +2,12 @@ package recording_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -178,5 +181,94 @@ func TestFileRoundTrip(t *testing.T) {
 				t.Error(err)
 			}
 		}
+	}
+}
+
+// A recording whose writer was killed ends part-way through an entry, or without its gzip
+// trailer. It still replays, up to its last whole entry.
+func TestTruncatedRecording(t *testing.T) {
+	var plain bytes.Buffer
+	w := recording.NewWriter(&plain, discard())
+	for i := range 100 {
+		w.Frame("kraken", t0.Add(time.Duration(i)*time.Second), fmt.Appendf(nil, `{"n":%d}`, i))
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	compress := func(data []byte, finish bool) []byte {
+		var b bytes.Buffer
+		gz := gzip.NewWriter(&b)
+		if _, err := gz.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if finish {
+			if err := gz.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b.Bytes()
+	}
+	whole := plain.Bytes()
+	gzipped := compress(whole, true)
+
+	tests := []struct {
+		name string
+		data []byte
+		want int // whole entries read; -1 for some, but not all
+	}{
+		{"rec.ndjson", whole[:len(whole)-5], 99},             // cut in the last line
+		{"rec.ndjson.gz", compress(whole, false), 100},       // no gzip trailer
+		{"half.ndjson.gz", gzipped[:len(gzipped)/2], -1},     // cut in the compressed data
+		{"trailer.ndjson.gz", gzipped[:len(gzipped)-4], 100}, // cut in the gzip trailer
+	}
+	for _, tt := range tests {
+		path := filepath.Join(t.TempDir(), tt.name)
+		if err := os.WriteFile(path, tt.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := recording.File(path).Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rd := recording.NewReader(r)
+		n := 0
+		for {
+			e, err := rd.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("%s: Next() error = %v after %d entries, want io.EOF at the last whole one", tt.name, err, n)
+			}
+			if want := fmt.Sprintf(`{"n":%d}`, n); string(e.Frame) != want {
+				t.Fatalf("%s: entry %d = %s, want %s", tt.name, n, e.Frame, want)
+			}
+			n++
+		}
+		if tt.want >= 0 && n != tt.want || tt.want < 0 && (n == 0 || n == 100) {
+			t.Errorf("%s: read %d entries, want %d", tt.name, n, tt.want)
+		}
+		if !rd.Truncated() {
+			t.Errorf("%s: Truncated() = false", tt.name)
+		}
+		_ = r.Close()
+
+		r, err = recording.File(path).Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := recording.Scan(r)
+		if err != nil || !s.Truncated {
+			t.Errorf("%s: Scan() = %+v, %v; want a truncated summary", tt.name, s, err)
+		}
+		_ = r.Close()
+	}
+
+	s, err := recording.Scan(bytes.NewReader(whole))
+	if err != nil || s.Truncated {
+		t.Errorf("Scan() of a whole recording = %+v, %v; want it not truncated", s, err)
 	}
 }

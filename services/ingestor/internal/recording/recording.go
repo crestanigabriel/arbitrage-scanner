@@ -112,9 +112,14 @@ func (w *Writer) Flush() error {
 
 // Reader reads the entries of a recording in order. A line may be as long as it needs to be:
 // a Coinbase book snapshot is one frame of several MB.
+//
+// A recording whose writer didn't stop cleanly (killed, or crashed) ends part-way through an
+// entry, or without its gzip trailer. The Reader ends it at its last whole entry, as if that
+// were the end, and Truncated reports it.
 type Reader struct {
-	dec *json.Decoder
-	n   int // entries read, for error messages
+	dec       *json.Decoder
+	n         int // entries read, for error messages
+	truncated bool
 }
 
 // NewReader returns a Reader of r, which is already decompressed.
@@ -124,6 +129,10 @@ func NewReader(r io.Reader) *Reader { return &Reader{dec: json.NewDecoder(r)} }
 func (r *Reader) Next() (Entry, error) {
 	var l line
 	if err := r.dec.Decode(&l); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			r.truncated = true
+			return Entry{}, io.EOF
+		}
 		if errors.Is(err, io.EOF) {
 			return Entry{}, io.EOF
 		}
@@ -152,10 +161,15 @@ func (r *Reader) Next() (Entry, error) {
 	return e, nil
 }
 
+// Truncated reports whether the recording ended part-way through an entry: Next returned
+// io.EOF at its last whole entry.
+func (r *Reader) Truncated() bool { return r.truncated }
+
 // Summary describes a whole recording.
 type Summary struct {
 	First, Last time.Time // the earliest and latest entry
 	Exchanges   []string  // sorted
+	Truncated   bool      // the recording ends part-way through an entry (Reader.Truncated)
 }
 
 // Scan reads every entry of r and summarizes them. It fails on an empty recording.
@@ -184,6 +198,7 @@ func Scan(r io.Reader) (Summary, error) {
 		return Summary{}, errors.New("recording: no entries")
 	}
 	slices.Sort(s.Exchanges)
+	s.Truncated = rd.Truncated()
 	return s, nil
 }
 

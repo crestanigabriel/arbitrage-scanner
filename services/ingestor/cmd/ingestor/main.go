@@ -68,7 +68,8 @@ func main() {
 		}
 		return
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// SIGHUP too: closing the terminal of a `make record` must still close the recording.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	err := run(ctx, os.LookupEnv, os.Stderr)
 	stop()
 	if err != nil {
@@ -274,6 +275,10 @@ func newFeed(cfg config.Config, clk clock.Clock, log *slog.Logger) (feed, error)
 		}
 		log.Info("replaying", "file", cfg.ReplayFile, "speed", cfg.ReplaySpeed,
 			"recorded_from", summary.First, "recorded_to", summary.Last, "pass", tl.Period().String())
+		if summary.Truncated {
+			log.Warn("recording ends part-way through an entry, as when the recorder is killed: replaying up to its last whole entry",
+				"file", cfg.ReplayFile)
+		}
 		f.dialer = func(ex string, _ int64) exchange.Dialer { return replay.NewDialer(ex, file, tl, clk) }
 		f.url = func(string) string { return "replay:" + cfg.ReplayFile }
 		f.source = func(src exchange.MarketSource) exchange.MarketSource { return replay.Rebase(src, tl, clk) }
