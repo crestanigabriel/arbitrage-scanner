@@ -82,8 +82,8 @@ Makefile       .github/workflows/ci.yml
 | M4 — Python detector: pure domain | ✅ done |
 | M5 — Detector wiring and end-to-end flow | ✅ done |
 | M6 — Persistence (TimescaleDB) | ✅ done |
-| M7 — Observability | ⏳ in progress |
-| M8 — Record and replay | ⬜ todo |
+| M7 — Observability | ✅ done |
+| M8 — Record and replay | ⏳ in progress |
 | M9 — Portfolio polish | ⬜ todo |
 
 Each feature below is a checkbox, ticked in the same change that implements it. A milestone is
