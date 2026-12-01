@@ -1,42 +1,198 @@
 # arbitrage-scanner
 
-Real-time cross-exchange crypto arbitrage scanner. A **Go ingestor** maintains the public order
-books of Kraken and Coinbase and publishes the top of each book (up to 100 levels, throttled) and
-every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
-and depth, and **Grafana** shows the pipeline and the opportunities.
+[![CI](https://github.com/crestanigabriel/arbitrage-scanner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/crestanigabriel/arbitrage-scanner/actions/workflows/ci.yml)
+![Go](https://img.shields.io/github/go-mod/go-version/crestanigabriel/arbitrage-scanner?filename=services%2Fingestor%2Fgo.mod)
+![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![Protobuf](https://img.shields.io/badge/contracts-protobuf%20%2B%20buf-4285F4)
 
-> **Status:** M8: the whole pipeline runs live or on a recording. The Go ingestor streams Kraken
-> and Coinbase books and trades to JetStream, and can record them and replay them through the
-> same adapters. The Python detector reads them, prices each pair at VWAP after taker fees, and
-> stores opportunity lifecycles, per-second spread samples and processing stats in TimescaleDB.
-> Prometheus, Loki and Grafana show the metrics, logs and data, with alert rules on top. A crafted
-> recording makes the demo deterministic, and a CI job checks its opportunities end to end. Next
-> is M9, portfolio polish. See the [roadmap](docs/ROADMAP.md).
+Real-time cross-exchange crypto arbitrage scanner. A **Go ingestor** keeps the public order books
+of Kraken and Coinbase in sync and publishes them, with every trade, to **NATS JetStream** as
+Protobuf. A **Python detector** prices buying on one exchange and selling on the other at the
+depth a real order would take, after taker fees. It tracks each opportunity from open to close,
+stores it in **TimescaleDB**, and **Grafana** shows the market, the opportunities and the health
+of the pipeline.
 
-## Prerequisites
+It is a portfolio project: the point is the engineering, not the profit. Arbitrage between
+Kraken and Coinbase above their fees is rare, so the repo also ships a deterministic recording
+in which three opportunities open and close every 48 seconds with the real fees.
 
-- [Go](https://go.dev/dl/) 1.27+
-- [uv](https://docs.astral.sh/uv/). It installs Python 3.13 and the Python tooling for you.
-- [Docker](https://docs.docker.com/get-docker/) with Compose v2+
-- GNU Make (the 3.81 that ships with macOS is fine)
+![One pass of the demo recording on the Market dashboard: the net spread of each direction
+crosses zero, and the latest values flip between the pairs](docs/images/demo.gif)
 
-`golangci-lint`, `buf` and `protoc` are downloaded automatically into `./bin` at pinned versions
-the first time a target needs them (or all at once with `make tools`). `protoc-gen-go` is a
-`go tool` of the ingestor module, so it needs no install.
+## Highlights
+
+- **Correct order books, maintained in one place.** Kraken's CRC32 checksum and Coinbase's
+  sequence numbers are checked on every update. A failure resyncs the book, and downstream the
+  book goes stale rather than being trusted. Books are published as a throttled top-N snapshot
+  (50 ms, up to 100 levels) with a keepalive.
+- **One schema, two languages.** Protobuf contracts managed with buf: lint, breaking-change
+  checks against `main`, codegen drift checks, and golden files written by Go and read by
+  Python.
+- **Prices you could trade at.** Each leg walks the book for a notional (VWAP), both taker fees
+  are charged, and a book without enough depth or older than 3 s is reported as such, never
+  guessed around.
+- **Opportunities as lifecycles,** open → new peaks → close with a reason, not one row per
+  tick.
+- **Record and replay below the adapters.** A replay runs the same checksums, resyncs and
+  reconnects as a live feed. CI replays the demo through the whole stack and checks every
+  opportunity stored, to the basis point.
+- **Built to be tested.** Constructor injection behind small interfaces in both services, so
+  every component is unit tested with fakes: no network, no sleeps, no patching.
+- **Observable.** Prometheus metrics and alert rules (with `promtool` tests), logs in Loki, and
+  three provisioned Grafana dashboards.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    kraken[Kraken WS] & coinbase[Coinbase WS] --> ingestor["Go ingestor<br/>books, checksums,<br/>throttle"]
+    ingestor -- Protobuf --> nats[(NATS<br/>JetStream)]
+    nats --> detector["Python detector<br/>VWAP, fees,<br/>lifecycles"]
+    detector --> db[(TimescaleDB)]
+    db & prom[Prometheus] & loki[Loki] --> grafana[Grafana]
+```
+
+[docs/architecture.md](docs/architecture.md) has the full picture: the components, one book
+update end to end, both services' packages, the streams, the timestamps, the tables, failure
+handling and testing.
 
 ## Quickstart
 
+You need [Docker](https://docs.docker.com/get-docker/) with Compose v2+ and GNU Make.
+
 ```sh
-make lint test   # all linters and unit tests, as CI runs them
-make test-integration   # against TimescaleDB in Docker, also in CI
-make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector,
-                 # Prometheus, Loki, Alloy and Grafana
-make up-replay   # the same stack on the demo recording instead of the live exchanges
-make down        # stop it
+make up-replay   # the whole stack on the demo recording, with the real fees
 ```
 
-Then open Grafana at <http://localhost:3000>. The dashboards need no login; `admin` / `admin`
-edits them. See [Observability](#observability).
+Open Grafana at <http://localhost:3000> (no login) and go to **Opportunities** or **Market**:
+the first opportunities appear within a minute. `make up` runs the same stack on the live
+exchanges, with no API keys, and `make down` stops it.
+
+To develop, you also need [Go](https://go.dev/dl/) 1.27+ and [uv](https://docs.astral.sh/uv/),
+which installs Python 3.13 and the Python tooling. `golangci-lint`, `buf` and `protoc` are
+downloaded into `./bin` at pinned versions the first time a target needs them (or all at once
+with `make tools`). `protoc-gen-go` is a `go tool` of the ingestor module. The 3.81 Make that
+ships with macOS is fine.
+
+```sh
+make lint test          # all linters and unit tests, as CI runs them
+make test-integration   # the detector against TimescaleDB in Docker
+make e2e                # the demo through the whole pipeline, checked
+make help               # every target
+```
+
+## Screenshots
+
+**Opportunities:** counts, durations, best peak, close reasons and the latest lifecycles.
+
+![Opportunities dashboard](docs/images/opportunities.png)
+
+**Market:** the net and gross spread of each direction, the VWAP of each side for the notional,
+and the outcome of every sample.
+
+![Market dashboard](docs/images/market.png)
+
+<details>
+<summary><b>Pipeline health:</b> service status, alerts, throughput, resyncs, latencies, database writes and logs</summary>
+
+![Pipeline health dashboard](docs/images/pipeline-health.png)
+
+</details>
+
+`make screenshots` regenerates these images from the demo recording.
+
+## Design decisions
+
+| Decision | Why | Record |
+|----------|-----|--------|
+| The ingestor owns the books and publishes a throttled top-N snapshot, not deltas | Book maintenance is subtle and exchange-specific; doing it once in Go keeps the detector simple and stateless per message | [ADR-001](docs/adr/0001-protobuf-contracts.md) |
+| Protobuf with buf, decimals as strings | One schema for Go and Python with breaking-change checks; no float ever touches a price | [ADR-001](docs/adr/0001-protobuf-contracts.md) |
+| JetStream: books in memory with the last message per subject, trades on file with deduplication | A restarted detector has every book at once; a reconnect can't store a trade twice | [ADR-001](docs/adr/0001-protobuf-contracts.md), [architecture](docs/architecture.md#nats-jetstream) |
+| Opportunities are lifecycles keyed by pair and opening time, with no hysteresis | Durations and peaks are what matter to someone acting on them; flapping stays visible | [ADR-004](docs/adr/0004-opportunity-lifecycle.md) |
+| Staleness by publish time, renewed by a keepalive | A quiet book stays usable; a lost or resynced one goes stale in 3 s | [ADR-004](docs/adr/0004-opportunity-lifecycle.md) |
+| Upserted lifecycles, sampled spreads and rolled-up stats in TimescaleDB, written by a batch writer that detection never waits for | The dashboards need SQL; the database being down must not stop detection | [ADR-002](docs/adr/0002-persistence.md) |
+| Record raw frames and replay them below the adapters | The replay exercises the real parsing, checksums and resyncs, and the demo is reproducible | [ADR-003](docs/adr/0003-record-and-replay.md) |
+| Manual constructor injection, one composition root per service | Every dependency can be faked in tests, and the same seams carry record, replay and fan-out | [ADR-005](docs/adr/0005-dependency-injection.md), [principles](docs/ARCHITECTURE_PRINCIPLES.md) |
+
+## Performance
+
+Measured on an Intel Core i7-13620H laptop, under WSL2 (Linux 6.6), Go 1.27 and Python 3.13,
+on 2026-12-01.
+
+**The live pipeline** (`make up`, BTC-USD, `make pipeline-stats` over 10 minutes):
+
+| Measure | p50 | p99 |
+|---|--:|--:|
+| JetStream publish to ack, book | 0.8 ms | 3.0 ms |
+| JetStream publish to ack, trade | 0.6 ms | 2.2 ms |
+| Detection per book: store, scan both directions, track | 334 µs | 1.1 ms |
+
+| Throughput | Per second |
+|---|--:|
+| Book updates received: Kraken / Coinbase | 300 / 19 |
+| Books published after the 50 ms throttle: Kraken / Coinbase | 18.4 / 18.0 |
+| Trades: Kraken / Coinbase | 3.1 / 21.4 |
+
+The throttle turns Kraken's 300 updates a second into 18 publishes, about 6%. The detector
+receives about 36 books a second from both exchanges and spends about 12 ms of each second on
+them, decoding aside.
+
+The end-to-end lag (`now − exchange_ts`) is not reported: it needs a clock in sync with the
+exchanges', and this machine's was 0.24 s behind them. `make pipeline-stats` warns when that
+happens.
+
+**Micro-benchmarks** (`make bench`):
+
+| Hot path | Time | Allocations |
+|---|--:|--:|
+| Kraken checksum (CRC32 of the top 10 levels a side), on every Kraken update | 1.8 µs | 3 |
+| `decimal.Parse` of a price / a quantity, twice per level | 24 / 32 ns | 0 |
+| `decimal.Cmp` of two prices | 10.5 ns | 0 |
+| Book: replace a quantity / remove and re-insert a level near the top, Coinbase-sized book | 209 / 459 ns | 0 |
+| Throttle: `Offer` held / published at once | 42 / 77 ns | 0 |
+| Python: decode a 50-level `OrderBook` from Protobuf | 261 µs | |
+| Python: VWAP walk for 10,000 USD (9 levels) | 8.2 µs | |
+| Python: scan both directions and update the tracker | 57 µs | |
+
+Decoding dominates the detector's time per book, at about 4.5 times the scan it feeds: each of
+the 100 levels is checked against the contract's decimal pattern and parsed into a `Decimal`.
+
+**Why the book stores the best price last.** A book the size of Coinbase's BTC-USD (12k bids,
+25k asks) is a sorted slice per side. Inserts and removals land near the best price: in a live
+capture, half were within 60 levels of it and 90% within 146. Storing each side worst first
+puts them at the end of the slice, where they move almost nothing. Apple M5 Pro, before and
+after that change (`go test -bench . ./internal/book`):
+
+| Benchmark                       | Best first | Worst first |
+|---------------------------------|-----------:|------------:|
+| remove + insert at the top      | 60.2 µs    | 155 ns      |
+| remove + insert 5 levels down   | 60.1 µs    | 180 ns      |
+| remove + insert at the bottom   | 167 ns     | 62.2 µs     |
+| replace a quantity (any depth)  | 70–87 ns   | 75–87 ns    |
+| load a whole snapshot           | 7.3 ms     | 7.0 ms (`Load`, sorted once) |
+| `Top(100)`                      | 1.8 µs     | 2.4 µs      |
+
+## What I'd do next
+
+- **Hysteresis.** A second, lower close threshold, defaulting to the open one, so a spread
+  hovering at the threshold doesn't make many short opportunities (ADR-004).
+- **Real fees and costs.** Volume-tiered and maker fees, withdrawal and transfer costs, and the
+  inventory each side needs: a spread is only an opportunity if both legs can be funded.
+- **A third exchange** (Binance or Bitstamp), to show that an adapter is all it takes.
+- **Triangular arbitrage** within one exchange, on the same books.
+- **More symbols,** and a detector that scans them in parallel.
+- **Tracing** with OpenTelemetry across Go → NATS headers → Python, next to the lag metric.
+- **A faster decode.** Decoding a 50-level book in Python costs about 4.5 times the scan it
+  feeds (see [Performance](#performance)); parsing only the levels the VWAP walk reaches would
+  cut most of it.
+- **An end-to-end lag that survives clock skew.** It is measured against the exchanges' clocks,
+  and the histogram can't show a negative lag. Measuring from the ingestor's `received_ts`
+  splits the network from the pipeline, and needs no clock agreement with the exchanges.
+- **Shared memory instead of NATS** for books when both services share a host, with an
+  unthrottled feed (ADR-001's possible improvement).
+- **Kubernetes manifests** or a Helm chart.
+
+## Using the stack
 
 The ingestor streams the public feeds of Kraken and Coinbase (no API keys). It publishes the
 top of each book to `md.book.<exchange>.<symbol>` and every trade to
@@ -90,6 +246,8 @@ make up-deps
 make run-ingestor   # Ctrl-C stops it cleanly
 make run-detector   # in another terminal
 ```
+
+## Configuration and metrics
 
 ### Ingestor configuration
 
@@ -185,23 +343,6 @@ variables, and that compose's fallbacks match it.
 | `db_write_duration_seconds{table}`                        | histogram | Time to write one batch                                    |
 
 The image's healthcheck is `detector healthcheck`, which fetches `/metrics`.
-
-### Book benchmarks
-
-`go test -bench . ./internal/book` (in `services/ingestor`) runs the benchmarks on a book the
-size of Coinbase's BTC-USD (12k bids, 25k asks). Each side is stored worst first, so the
-best price is at the end of its slice. Inserts and removals land near the best price: in a
-live capture, half were within 60 levels of it and 90% within 146. At the end of the slice
-they move almost nothing. Apple M5 Pro, before and after that change:
-
-| Benchmark                       | Best first | Worst first |
-|---------------------------------|-----------:|------------:|
-| remove + insert at the top      | 60.2 µs    | 155 ns      |
-| remove + insert 5 levels down   | 60.1 µs    | 180 ns      |
-| remove + insert at the bottom   | 167 ns     | 62.2 µs     |
-| replace a quantity (any depth)  | 70–87 ns   | 75–87 ns    |
-| load a whole snapshot           | 7.3 ms     | 7.0 ms (`Load`, sorted once) |
-| `Top(100)`                      | 1.8 µs     | 2.4 µs      |
 
 ## Record and replay
 
@@ -308,11 +449,14 @@ isn't scraped, and Alloy only ships container logs.
 | `lint`          | `lint-go` (golangci-lint), `lint-py` (ruff, ty), `lint-proto` (buf) |
 | `test`          | `test-go` (`go test -race`) + `test-py` (pytest, unit tests)        |
 | `test-integration` | Detector integration tests against TimescaleDB in Docker (testcontainers) |
+| `bench`         | Go and Python micro-benchmarks (see [Performance](#performance))    |
 | `lint-deploy`   | Check Prometheus config, alert rule tests, Alloy config and dashboards (in Docker) |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
 | `up-replay`     | The same on a recording (`REPLAY`, default the demo; `REPLAY_SPEED`) |
 | `e2e`           | Replay the demo through the pipeline and check the opportunities stored |
+| `pipeline-stats` | Latency and throughput quantiles of the running stack, from Prometheus (`WINDOW`) |
+| `screenshots`   | Regenerate `docs/images` from the stack on the demo recording (in Docker) |
 | `up-deps`       | Start NATS and TimescaleDB and apply migrations, for `make run-*`   |
 | `down`          | Stop the local stack (volumes are kept)                             |
 | `migrate`       | Apply pending migrations from `deploy/migrations` with dbmate        |
@@ -337,8 +481,9 @@ fixtures/            test data shared across services: Protobuf golden files, th
 deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector, observability) and its replay and e2e overrides,
                      env files, SQL migrations (dbmate), Prometheus config and alert rules, Loki, Alloy, Grafana provisioning
                      and dashboards
-docs/                roadmap, architecture principles, ADRs
-scripts/             repo tooling (commit message check, env file loader for `make run-*`, the e2e check)
+docs/                architecture overview, ADRs, architecture principles, roadmap, README images
+scripts/             repo tooling (commit message check, env file loader for `make run-*`, the e2e check,
+                     pipeline stats, screenshots)
 .githooks/           git hooks, enabled with `make hooks`
 ```
 

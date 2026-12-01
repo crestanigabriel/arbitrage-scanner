@@ -258,12 +258,15 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] **Done when:** `make record` captures the live feeds and `REPLAY=… make up-replay` replays them with no checksum or sequence failure; `make up-replay` shows the demo's three opportunities with the real fees in Grafana, every pass, with a sub-100 ms lag; and `make e2e` passes locally and in CI.
 
 ### M9 — Portfolio polish
-- [ ] README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.
+- [x] README: badges, pitch, demo GIF, highlights, mermaid architecture diagram, quickstart (`make up-replay` → Grafana URL), screenshots, design decisions with their ADRs. The reference material (configuration, metrics, record and replay, observability, targets) follows.
 - [x] `docs/architecture.md` (overview and sequence diagrams, both services' packages, streams, timestamps, tables, failure handling, testing, an ADR index) and ADRs: [ADR-004](adr/0004-opportunity-lifecycle.md) (opportunity lifecycle) and [ADR-005](adr/0005-dependency-injection.md) (DI approach). ADR-001 already covers Protobuf and the throttled top-N book.
-- [ ] CI badges; benchmark results; "what I'd do next" section.
+- [x] CI badges; benchmark results; "what I'd do next" section.
   - [x] `make bench`: Go benchmarks of the Kraken checksum, decimal parsing and the throttle, next to the book's; Python benchmarks (pytest-benchmark) of decoding a book, the VWAP walk, and a scan with its tracking. `make test` runs the Python ones once, untimed, so they can't rot.
   - [x] `make pipeline-stats`: p50/p99 of the end-to-end lag, JetStream publish latency and detection time per book, and the throughput, from the stack's Prometheus. Measured on the live feeds: on a recording the lag is the recorded one.
+  - [x] README Performance: the live pipeline's numbers, the micro-benchmarks, and the book's best-first vs worst-first comparison.
+  - [x] Found while measuring: on a host whose clock is behind the exchanges', every lag is negative and lands in the histogram's first bucket, so the quantiles read as a plausible 2.5 ms. `make pipeline-stats` warns when the mean lag is negative, and the README leaves out the lag measured on such a host. A lag from `received_ts` is in the next steps.
 - [x] `make screenshots`: captures the three dashboards and a GIF of one demo pass on Market into `docs/images/`, from the stack on the demo recording, with Playwright and ffmpeg in containers at pinned versions.
+  - [x] Found while capturing: after Docker restarted, the local stack's Grafana, Loki and Alloy came back with empty bind mounts (WSL2), so Grafana had no dashboards. `make screenshots` checks that Grafana has its three dashboards and says how to recreate it. Its GIF is built from screenshots, not a video, whose compression noise made it 15 MB instead of 0.6 MB.
 - [ ] **Done when:** the README opens with badges, the GIF, a pitch, an architecture diagram, a quickstart and the design decisions, and has performance results and next steps; `docs/architecture.md` and ADR-004/005 exist; `make bench`, `make pipeline-stats` and `make screenshots` work; `make lint test` and CI are green.
 
 ### Stretch (optional)
