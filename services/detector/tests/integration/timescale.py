@@ -14,6 +14,8 @@ MIGRATIONS = DEPLOY / "migrations"
 # The throwaway test container's credentials.
 USER = PASSWORD = DATABASE = "arbscanner"  # noqa: S105
 ALIAS = "timescale"
+# The read-only role Grafana uses, created by a migration with local-only credentials.
+GRAFANA_USER = GRAFANA_PASSWORD = "grafana"  # noqa: S105
 
 
 def compose_image(prefix: str) -> str:
@@ -33,9 +35,9 @@ class Timescale:
     host: str
     port: int
 
-    def url(self, database: str = DATABASE) -> str:
+    def url(self, database: str = DATABASE, user: str = USER, password: str = PASSWORD) -> str:
         """The URL from the host running the tests."""
-        return f"postgres://{USER}:{PASSWORD}@{self.host}:{self.port}/{database}"
+        return f"postgres://{user}:{password}@{self.host}:{self.port}/{database}"
 
     def dbmate(self, *args: str, database: str = DATABASE) -> tuple[int, str]:
         """Run dbmate on `database` over the container network. Return its exit code and logs."""

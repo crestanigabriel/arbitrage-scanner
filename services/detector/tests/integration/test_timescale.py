@@ -12,7 +12,7 @@ import pytest
 
 from builders import T0, opportunity_row, sample_row, stats_row
 from detector.adapters.postgres.repository import AsyncpgRepository
-from integration.timescale import Timescale
+from integration.timescale import GRAFANA_PASSWORD, GRAFANA_USER, MIGRATIONS, Timescale
 
 pytestmark = pytest.mark.integration
 
@@ -155,12 +155,47 @@ def test_the_schema_rejects_inconsistent_rows(db: Timescale) -> None:
         run(db, scenario)
 
 
+def test_grafana_reads_every_table_and_writes_none(db: Timescale) -> None:
+    async def scenario(repo: AsyncpgRepository) -> None:
+        await repo.upsert_opportunities([opportunity_row()])
+        await repo.insert_spread_samples([sample_row(T0), sample_row(T0 + timedelta(days=1))])
+        await repo.insert_processing_stats([stats_row()])
+
+    run(db, scenario)
+    # Compress both chunks, as the columnstore policy does after a day: grants reach them too.
+    compressed = db.query("SELECT compress_chunk(c) FROM show_chunks('spread_samples') c")
+    assert len(compressed) == 2
+
+    async def as_grafana() -> None:
+        url = db.url(user=GRAFANA_USER, password=GRAFANA_PASSWORD)
+        conn = await asyncpg.connect(url)
+        try:
+            counts = [
+                await conn.fetchval(f"SELECT count(*) FROM {table}")  # noqa: S608
+                for table in ("opportunities", "spread_samples", "processing_stats")
+            ]
+            assert counts == [1, 2, 1]
+            insert = "INSERT INTO processing_stats VALUES (now(), 10, 'kraken', 'BTC-USD', 1, 1, 0)"
+            with pytest.raises(asyncpg.ReadOnlySQLTransactionError):
+                await conn.execute(insert)
+            # Read-only is only the role's default, which a session can change: the grants are
+            # what keeps the tables safe.
+            await conn.execute("SET default_transaction_read_only = off")
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await conn.execute(insert)
+        finally:
+            await conn.close()
+
+    asyncio.run(as_grafana())
+
+
 def test_the_migrations_roll_back_and_apply_again(timescale: Timescale) -> None:
     timescale.query("CREATE DATABASE migrations_check")
     try:
+        # The grafana role is the server's, and the session's database already uses it.
         code, logs = timescale.dbmate("up", database="migrations_check")
         assert code == 0, logs
-        for _ in range(4):
+        for _ in MIGRATIONS.glob("*.sql"):
             code, logs = timescale.dbmate("rollback", database="migrations_check")
             assert code == 0, logs
         tables = timescale.query(
@@ -169,6 +204,9 @@ def test_the_migrations_roll_back_and_apply_again(timescale: Timescale) -> None:
             database="migrations_check",
         )
         assert tables[0]["n"] == 0
+        # Kept: the session's database still grants it SELECT.
+        roles = timescale.query("SELECT count(*) AS n FROM pg_roles WHERE rolname = 'grafana'")
+        assert roles[0]["n"] == 1
         code, logs = timescale.dbmate("up", database="migrations_check")
         assert code == 0, logs
     finally:
