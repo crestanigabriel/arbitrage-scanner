@@ -5,10 +5,11 @@ books of Kraken and Coinbase and publishes the top of each book (up to 100 level
 every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
 and depth, and **Grafana** shows the pipeline and the opportunities.
 
-> **Status:** M6: the whole pipeline runs and its output is stored. The Go ingestor streams Kraken
-> and Coinbase books and trades to JetStream. The Python detector reads them, prices each pair at
-> VWAP after taker fees, and stores opportunity lifecycles, per-second spread samples and
-> processing stats in TimescaleDB. Next is M7, the Grafana dashboards. See the
+> **Status:** M7: the whole pipeline runs, its output is stored, and Grafana shows it. The Go
+> ingestor streams Kraken and Coinbase books and trades to JetStream. The Python detector reads
+> them, prices each pair at VWAP after taker fees, and stores opportunity lifecycles, per-second
+> spread samples and processing stats in TimescaleDB. Prometheus, Loki and Grafana show the
+> metrics, logs and data, with alert rules on top. Next is M8, record and replay. See the
 > [roadmap](docs/ROADMAP.md).
 
 ## Prerequisites
@@ -27,9 +28,13 @@ the first time a target needs them (or all at once with `make tools`). `protoc-g
 ```sh
 make lint test   # all linters and unit tests, as CI runs them
 make test-integration   # against TimescaleDB in Docker, also in CI
-make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector
+make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector,
+                 # Prometheus, Loki, Alloy and Grafana
 make down        # stop it
 ```
+
+Then open Grafana at <http://localhost:3000>. The dashboards need no login; `admin` / `admin`
+edits them. See [Observability](#observability).
 
 The ingestor streams the public feeds of Kraken and Coinbase (no API keys). It publishes the
 top of each book to `md.book.<exchange>.<symbol>` and every trade to
@@ -191,6 +196,59 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 | load a whole snapshot           | 7.3 ms     | 7.0 ms (`Load`, sorted once) |
 | `Top(100)`                      | 1.8 µs     | 2.4 µs      |
 
+## Observability
+
+`make up` also starts the observability stack, all configured in `deploy/`:
+
+| Service    | URL                       | What it does                                                    |
+|------------|---------------------------|-----------------------------------------------------------------|
+| Grafana    | <http://localhost:3000>   | Dashboards, provisioned from `deploy/grafana`                   |
+| Prometheus | <http://localhost:9090>   | Scrapes both services every 5 s; `/alerts` lists the alert rules |
+| Loki       | <http://localhost:3100>   | Stores the containers' logs for 7 days                          |
+| Alloy      | <http://localhost:12345>  | Ships every container's log to Loki, through the Docker socket  |
+
+Grafana opens on **Pipeline health**. All three dashboards are in the *Arbitrage scanner* folder,
+linked to each other at the top:
+
+- **Pipeline health** (Prometheus and Loki):
+  - service status, firing alerts and end-to-end lag
+  - the ingestor's updates against publishes (what the throttle saves), trades, local book
+    levels, resyncs by reason, reconnects and JetStream publish latency
+  - the detector's books and trades received, drops, detection time and lag per exchange
+  - database writes, errors and dropped rows
+  - log rate and the logs of both services, filtered by `level`
+- **Market** (TimescaleDB): the latest net and gross spread per pair, both over time, the VWAP of
+  each exchange's bids and asks for the notional, and the sample outcomes (`spread`, `stale`,
+  `insufficient_liquidity`).
+- **Opportunities** (TimescaleDB): opened and open counts, median duration, best peak, opened per
+  pair, close reasons, the duration distribution, recent opportunities and their lifecycle log
+  lines.
+
+Grafana reads TimescaleDB as the `grafana` role, which can only `SELECT` the three tables (see
+`deploy/migrations/*_grafana_reader.sql`). The dashboards are JSON in `deploy/grafana/dashboards`
+and can't be saved from the UI: change the files. Grafana reloads them within 10 s.
+
+Prometheus evaluates the alert rules in `deploy/prometheus/rules`. There is no Alertmanager: firing
+alerts show on its `/alerts` page and in Pipeline health.
+
+| Alert                   | Fires when                                                              |
+|-------------------------|-------------------------------------------------------------------------|
+| `ServiceDown`           | the ingestor or the detector can't be scraped for 1 minute               |
+| `BookFeedStale`         | the ingestor publishes no book of an exchange and symbol for 2 minutes, keepalives included |
+| `DetectorNoLiveBooks`   | no live book with a new update reaches the detector from an exchange for 2 minutes |
+| `BookResyncsFrequent`   | a book goes out of sync more than 5 times in 15 minutes                  |
+| `PublishErrors`         | JetStream publishes keep failing for a minute                            |
+| `DatabaseWriteFailing`  | writes to a table keep failing for a minute (the rows stay buffered)    |
+| `DatabaseRowsDropped`   | a table's write buffer is full and rows are lost                         |
+
+`make lint-deploy` checks the Prometheus config, runs the `promtool` unit tests of every rule
+(`deploy/prometheus/tests`), validates and format-checks the Alloy config, and checks that each
+dashboard uses only the provisioned datasources. It runs the tools from the images compose pins,
+so it needs Docker but nothing installed. CI runs it too.
+
+Prometheus scrapes the containers by their compose names, so a service run with `make run-*`
+isn't scraped, and Alloy only ships container logs.
+
 ## Make targets
 
 | Target          | What it does                                                        |
@@ -199,6 +257,7 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 | `lint`          | `lint-go` (golangci-lint), `lint-py` (ruff, ty), `lint-proto` (buf) |
 | `test`          | `test-go` (`go test -race`) + `test-py` (pytest, unit tests)        |
 | `test-integration` | Detector integration tests against TimescaleDB in Docker (testcontainers) |
+| `lint-deploy`   | Check Prometheus config, alert rule tests, Alloy config and dashboards (in Docker) |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
 | `up-deps`       | Start NATS and TimescaleDB and apply migrations, for `make run-*`   |
@@ -220,7 +279,8 @@ proto/               Protobuf contracts shared by both services (see ADR-001)
 services/ingestor/   Go module: exchange adapters → maintained books + trades → NATS
 services/detector/   Python (uv): consumes books and trades, detects and tracks opportunities
 fixtures/            test data shared across services (Protobuf golden files)
-deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector), env files, SQL migrations (dbmate) and, later, observability config
+deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector, observability), env files, SQL migrations (dbmate),
+                     Prometheus config and alert rules, Loki, Alloy, Grafana provisioning and dashboards
 docs/                roadmap, architecture principles, ADRs
 scripts/             repo tooling (commit message check, env file loader for `make run-*`)
 .githooks/           git hooks, enabled with `make hooks`

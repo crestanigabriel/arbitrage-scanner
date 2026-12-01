@@ -220,15 +220,21 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] Integration tests with testcontainers-python against a real Timescale container. `tests/integration/` starts the TimescaleDB and dbmate images that compose uses (read from `docker-compose.yml`), applies `deploy/migrations/`, and checks the hypertables and policies, the upsert lifecycle with exact decimals, that a closed opportunity is final, closing abandoned ones, COPY into both hypertables, a CHECK constraint, and rolling every migration back and applying it again. They are marked `integration`: `make test` leaves them out, `make test-integration` and a CI job run them.
 
 ### M7 — Observability
-- [x] Prometheus scrapes both services.
-- [x] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
+- [x] Prometheus scrapes both services. Prometheus `prom/prometheus:v3.16.0`, Loki `grafana/loki:3.7.11`, Alloy `grafana/alloy:v1.22.0` and Grafana `grafana/grafana-oss:13.0.2` join compose; `make up` starts them.
+- [x] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it. It finds this project's containers through the Docker socket, labels each line with its compose `service`, and adds a `level` label to the JSON lines of the ingestor and the detector (`INFO` and `warning` become `info` and `warn`). Loki keeps 7 days.
 - [x] Grafana is provisioned as code:
-  - [x] datasources: Prometheus, Loki, Timescale
+  - [x] datasources: Prometheus, Loki, Timescale. Timescale is read as `grafana`, a role a migration creates with `SELECT` on the three tables only, read-only transactions and a statement timeout. An integration test checks that it reads compressed chunks and can't write.
   - [x] dashboard "Pipeline health": update rates, reconnects, lag, errors
   - [x] dashboard "Market": live spreads per pair, from Timescale
   - [x] dashboard "Opportunities": table, counts, duration distribution
   - [x] a logs panel
-- [x] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
+- [x] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`). Prometheus rules, no Alertmanager: `ServiceDown`, `BookFeedStale`, `DetectorNoLiveBooks`, `BookResyncsFrequent`, `PublishErrors`, `DatabaseWriteFailing`, `DatabaseRowsDropped`, each with `promtool test rules` cases.
+- [x] `make lint-deploy`, also in CI: `promtool check config` and the rule tests, `alloy validate` and `alloy fmt`, and a jq check that each dashboard uses only the provisioned datasources. The tools run from the images compose pins.
+- [x] Found while verifying:
+  - [x] `books_received_total` keeps rising with no live feed: the detector resubscribes every 5 s and gets the last stored book of each subject again. The detector-side alert counts live books with a new update (`end_to_end_lag_seconds_count{kind="book"}`) instead.
+  - [x] A role belongs to the whole server, and the rollback test migrates a second database on it. The migration creates `grafana` only if it is missing, and rolling back keeps it while another database still grants it something.
+  - [x] Stat panels over Prometheus use instant queries, so a stopped service shows 0 books published and no lag, not its last rate.
+- [x] **Done when:** `make up` serves Grafana on `localhost:3000` with all three dashboards showing live data and logs; stopping the ingestor and `timescale` fires `ServiceDown`, `DetectorNoLiveBooks` and `DatabaseWriteFailing`, and starting them again clears every alert with nothing dropped.
 
 ### M8 — Record and replay
 - [ ] Ingestor `--record` writes raw frames as NDJSON. A `replay` adapter implements `MarketSource` from a file, at original or accelerated speed.
