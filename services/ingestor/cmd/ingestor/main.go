@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/exchange"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/exchange/coinbase"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/exchange/kraken"
+	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/exchange/replay"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/httpserver"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/metrics"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/pipeline"
@@ -51,6 +53,9 @@ const (
 	coinbaseReadLimit = 32 << 20
 	// Room for bursts (a snapshot of trades, a reconnect) between the sources and the pipeline.
 	eventBuffer = 1024
+	// Between the end of a replayed recording and its next pass: the books go out of sync for
+	// this long, well under the detector's staleness limit.
+	replayGap = 2 * time.Second
 	// How long `ingestor healthcheck` waits for /healthz.
 	probeTimeout = 3 * time.Second
 )
@@ -107,7 +112,8 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	log.InfoContext(ctx, "starting",
 		"symbols", cfg.Symbols, "book_depth", cfg.BookDepth, "book_throttle", cfg.BookThrottle.String(),
 		"book_keepalive", cfg.BookKeepalive.String(), "nats_url", cfg.NATSURL,
-		"kraken_ws_url", cfg.KrakenWSURL, "coinbase_ws_url", cfg.CoinbaseWSURL, "http_addr", cfg.HTTPAddr)
+		"kraken_ws_url", cfg.KrakenWSURL, "coinbase_ws_url", cfg.CoinbaseWSURL, "http_addr", cfg.HTTPAddr,
+		"record_file", cfg.RecordFile, "replay_file", cfg.ReplayFile, "replay_speed", cfg.ReplaySpeed)
 
 	clk := clock.Real{}
 
@@ -150,28 +156,16 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	}
 	publisher := publish.NewJetStream(js, js)
 
-	// RECORD_FILE: every connection records what it reads, for a later replay.
-	dialer := func(_ string, readLimit int64) exchange.Dialer { return ws.Dialer{ReadLimit: readLimit} }
-	if cfg.RecordFile != "" {
-		rec, closeRec, err := recording.Create(cfg.RecordFile, log)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if err := closeRec.Close(); err != nil {
-				log.Error("recording incomplete", "file", cfg.RecordFile, "error", err)
-			}
-		}()
-		log.InfoContext(ctx, "recording", "file", cfg.RecordFile)
-		dialer = func(ex string, readLimit int64) exchange.Dialer {
-			return exchange.WithRecording(ws.Dialer{ReadLimit: readLimit}, ex, rec, clk)
-		}
+	f, err := newFeed(cfg, clk, log)
+	if err != nil {
+		return err
 	}
+	defer f.close()
 
 	// One source per exchange, each with its own connection, reconnect backoff and metrics.
 	connector := func(ex, url string, readLimit int64) exchange.Connector {
 		backoff := exchange.NewBackoff(reconnectBase, reconnectMax, rand.N[time.Duration]) // jitter, not a security value
-		return exchange.NewReconnector(url, dialer(ex, readLimit), clk, backoff, m.Reconnects(ex), log.With("exchange", ex))
+		return exchange.NewReconnector(f.url(url), f.dialer(ex, readLimit), clk, backoff, m.Reconnects(ex), log.With("exchange", ex))
 	}
 	krakenSource, err := kraken.New(kraken.Config{
 		Symbols:     cfg.Symbols,
@@ -189,7 +183,7 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	if err != nil {
 		return err
 	}
-	sources := []exchange.MarketSource{krakenSource, coinbaseSource}
+	sources := []exchange.MarketSource{f.source(krakenSource), f.source(coinbaseSource)}
 
 	bookThrottle := throttle.New[pipeline.BookKey, exchange.BookUpdate](clk, cfg.BookThrottle, cfg.BookKeepalive)
 	pipe := pipeline.New(publisher, bookThrottle, m, clk, uint32(cfg.BookDepth), log) //nolint:gosec // 1-100, validated by config
@@ -229,4 +223,74 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 		return nil
 	}
 	return err
+}
+
+// feed is how the exchange adapters reach their exchanges: live, live and recorded
+// (RECORD_FILE), or replayed from a recording (REPLAY_FILE).
+type feed struct {
+	dialer func(exchange string, readLimit int64) exchange.Dialer
+	url    func(liveURL string) string                       // what the Reconnector dials and logs
+	source func(exchange.MarketSource) exchange.MarketSource // wraps each adapter
+	close  func()
+}
+
+func newFeed(cfg config.Config, clk clock.Clock, log *slog.Logger) (feed, error) {
+	f := feed{
+		dialer: func(_ string, readLimit int64) exchange.Dialer { return ws.Dialer{ReadLimit: readLimit} },
+		url:    func(u string) string { return u },
+		source: func(src exchange.MarketSource) exchange.MarketSource { return src },
+		close:  func() {},
+	}
+	switch {
+	case cfg.RecordFile != "":
+		rec, closer, err := recording.Create(cfg.RecordFile, log)
+		if err != nil {
+			return feed{}, err
+		}
+		log.Info("recording", "file", cfg.RecordFile)
+		f.dialer = func(ex string, readLimit int64) exchange.Dialer {
+			return exchange.WithRecording(ws.Dialer{ReadLimit: readLimit}, ex, rec, clk)
+		}
+		f.close = func() {
+			if err := closer.Close(); err != nil {
+				log.Error("recording incomplete", "file", cfg.RecordFile, "error", err)
+			}
+		}
+
+	case cfg.ReplayFile != "":
+		file := recording.File(cfg.ReplayFile)
+		summary, err := scan(file)
+		if err != nil {
+			return feed{}, err
+		}
+		for _, ex := range []string{kraken.Exchange, coinbase.Exchange} {
+			if !slices.Contains(summary.Exchanges, ex) {
+				return feed{}, fmt.Errorf("replay: %s has no %s entries", cfg.ReplayFile, ex)
+			}
+		}
+		tl, err := replay.NewTimeline(clk.Now(), summary.First, summary.Last, cfg.ReplaySpeed, replayGap)
+		if err != nil {
+			return feed{}, err
+		}
+		log.Info("replaying", "file", cfg.ReplayFile, "speed", cfg.ReplaySpeed,
+			"recorded_from", summary.First, "recorded_to", summary.Last, "pass", tl.Period().String())
+		f.dialer = func(ex string, _ int64) exchange.Dialer { return replay.NewDialer(ex, file, tl, clk) }
+		f.url = func(string) string { return "replay:" + cfg.ReplayFile }
+		f.source = func(src exchange.MarketSource) exchange.MarketSource { return replay.Rebase(src, tl, clk) }
+	}
+	return f, nil
+}
+
+// scan summarizes the recording file.
+func scan(file recording.File) (recording.Summary, error) {
+	r, err := file.Open()
+	if err != nil {
+		return recording.Summary{}, err
+	}
+	defer func() { _ = r.Close() }()
+	s, err := recording.Scan(r)
+	if err != nil {
+		return recording.Summary{}, fmt.Errorf("%s: %w", file, err)
+	}
+	return s, nil
 }

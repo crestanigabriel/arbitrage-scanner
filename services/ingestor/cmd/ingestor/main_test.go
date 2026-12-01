@@ -2,8 +2,14 @@ package main
 
 import (
 	"bytes"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/clock"
+	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/config"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -58,5 +64,24 @@ func TestHealthcheckFailsWithNothingListening(t *testing.T) {
 	// Port 1 on loopback: nothing listens there.
 	if err := healthcheck(env(map[string]string{"HTTP_ADDR": "127.0.0.1:1"})); err == nil {
 		t.Fatal("healthcheck() succeeded with no server")
+	}
+}
+
+func TestNewFeedRejectsUnusableRecordings(t *testing.T) {
+	dir := t.TempDir()
+	krakenOnly := filepath.Join(dir, "kraken.ndjson")
+	line := `{"ts":"2026-12-01T10:00:00Z","exchange":"kraken","event":"connect"}` + "\n"
+	if err := os.WriteFile(krakenOnly, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		filepath.Join(dir, "missing.ndjson"): "no such file",
+		krakenOnly:                           "has no coinbase entries",
+	}
+	for path, want := range tests {
+		_, err := newFeed(config.Config{ReplayFile: path, ReplaySpeed: 1}, clock.Real{}, slog.New(slog.DiscardHandler))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("newFeed(%s) = %v, want an error containing %q", filepath.Base(path), err, want)
+		}
 	}
 }
