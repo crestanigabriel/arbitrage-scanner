@@ -20,6 +20,7 @@ detector = "detector.main:main"
 dev = [
   "hypothesis>=6.170.17",
   "pytest>=9.2",
+  "pytest-benchmark>=5.3.1",
   "ruff>=0.17.6",
   "testcontainers>=4.15.0",
   "ty>=0.0.108",
@@ -83,7 +84,8 @@ testpaths = ["tests"]
 # Shared test helpers (fakes, builders, hypothesis strategies) are imported from tests/.
 pythonpath = ["tests"]
 # Integration tests need Docker: `make test-integration` runs them, `make test` leaves them out.
-addopts = "-ra --strict-markers --strict-config --import-mode=importlib -m 'not integration'"
+# Benchmarks (tests/bench) run once, untimed: `make bench` times them with --benchmark-enable.
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib -m 'not integration' --benchmark-disable"
 markers = [
   "integration: needs real infrastructure (containers, network)",
 ]
