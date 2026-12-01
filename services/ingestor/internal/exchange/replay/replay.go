@@ -270,9 +270,12 @@ func (c *Conn) Close() error {
 	return nil
 }
 
-// Rebase wraps src so that the exchange time of every book and trade it emits is moved into
-// the pass being replayed (Timeline.Rebase). The other times are already the replay's own: the
-// adapters stamp received times with the clock, and the pipeline publish times.
+// Rebase wraps src so that what it emits looks like it happened in the pass being replayed:
+//   - The exchange time of every book and trade moves into the pass (Timeline.Rebase). The
+//     other times are already the replay's own: the adapters stamp received times with the
+//     clock, and the pipeline stamps publish times.
+//   - Trade ids get the pass number. Every pass replays the same trades, and JetStream would
+//     otherwise drop them as duplicates of the previous pass's.
 func Rebase(src exchange.MarketSource, tl Timeline, clk clock.Clock) exchange.MarketSource {
 	return &rebased{src: src, timeline: tl, clock: clk}
 }
@@ -306,6 +309,7 @@ func (r *rebased) rebase(ev exchange.Event) exchange.Event {
 		return ev
 	case exchange.Trade:
 		ev.ExchangeTime = r.timeline.Rebase(ev.ExchangeTime, now)
+		ev.TradeID = fmt.Sprintf("%s.pass%d", ev.TradeID, r.timeline.PassAt(now))
 		return ev
 	default:
 		return ev

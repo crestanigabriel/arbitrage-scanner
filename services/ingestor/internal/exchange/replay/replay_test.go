@@ -260,7 +260,7 @@ func TestRebase(t *testing.T) {
 		received := time.Now()
 		src := replay.Rebase(scripted{
 			exchange.BookUpdate{Exchange: "kraken", ExchangeTime: rec0.Add(time.Second), ReceivedTime: received},
-			exchange.Trade{Exchange: "kraken", ExchangeTime: rec0.Add(2 * time.Second), ReceivedTime: received},
+			exchange.Trade{Exchange: "kraken", TradeID: "42", ExchangeTime: rec0.Add(2 * time.Second), ReceivedTime: received},
 			exchange.BookReset{Exchange: "kraken", Reason: exchange.ResetReconnect},
 		}, tl, clock.Real{})
 
@@ -279,8 +279,8 @@ func TestRebase(t *testing.T) {
 		if b := got[0].(exchange.BookUpdate); !b.ExchangeTime.Equal(start.Add(12*time.Second)) || !b.ReceivedTime.Equal(received) {
 			t.Errorf("book exchange time +%v, received %v; want +12s and unchanged", b.ExchangeTime.Sub(start), b.ReceivedTime)
 		}
-		if tr := got[1].(exchange.Trade); !tr.ExchangeTime.Equal(start.Add(13 * time.Second)) {
-			t.Errorf("trade exchange time +%v, want +13s", tr.ExchangeTime.Sub(start))
+		if tr := got[1].(exchange.Trade); !tr.ExchangeTime.Equal(start.Add(13*time.Second)) || tr.TradeID != "42.pass1" {
+			t.Errorf("trade exchange time +%v, id %q; want +13s and 42.pass1", tr.ExchangeTime.Sub(start), tr.TradeID)
 		}
 		if _, ok := got[2].(exchange.BookReset); !ok {
 			t.Errorf("event 2 = %T, want the BookReset unchanged", got[2])
