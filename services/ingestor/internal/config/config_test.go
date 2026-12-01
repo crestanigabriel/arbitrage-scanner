@@ -35,6 +35,7 @@ func TestDefaults(t *testing.T) {
 		CoinbaseWSURL: "wss://advanced-trade-ws.coinbase.com",
 		HTTPAddr:      ":8080",
 		LogLevel:      slog.LevelInfo,
+		ReplaySpeed:   1,
 	}
 	if !equal(cfg, want) {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -52,6 +53,8 @@ func TestOverrides(t *testing.T) {
 		"COINBASE_WS_URL":   "ws://localhost:9998",
 		"HTTP_ADDR":         "127.0.0.1:9100",
 		"LOG_LEVEL":         "DEBUG",
+		"REPLAY_FILE":       "/recordings/demo.ndjson",
+		"REPLAY_SPEED":      "2.5",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -66,6 +69,8 @@ func TestOverrides(t *testing.T) {
 		CoinbaseWSURL: "ws://localhost:9998",
 		HTTPAddr:      "127.0.0.1:9100",
 		LogLevel:      slog.LevelDebug,
+		ReplayFile:    "/recordings/demo.ndjson",
+		ReplaySpeed:   2.5,
 	}
 	if !equal(cfg, want) {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -106,6 +111,15 @@ func TestInvalid(t *testing.T) {
 		{map[string]string{"HTTP_ADDR": ":http"}, []string{`HTTP_ADDR: "http" is not a port number`}},
 		{map[string]string{"HTTP_ADDR": ":0"}, []string{"HTTP_ADDR"}},
 		{
+			map[string]string{"RECORD_FILE": "a.ndjson", "REPLAY_FILE": "b.ndjson"},
+			[]string{"RECORD_FILE and REPLAY_FILE are both set"},
+		},
+		{map[string]string{"REPLAY_SPEED": "0"}, []string{"REPLAY_SPEED: 0 is not a positive number"}},
+		{map[string]string{"REPLAY_SPEED": "-2"}, []string{"REPLAY_SPEED: -2 is not a positive number"}},
+		{map[string]string{"REPLAY_SPEED": "NaN"}, []string{"REPLAY_SPEED: NaN is not a positive number"}},
+		{map[string]string{"REPLAY_SPEED": "+Inf"}, []string{"REPLAY_SPEED: +Inf is not a positive number"}},
+		{map[string]string{"REPLAY_SPEED": "fast"}, []string{"REPLAY_SPEED: not a number"}},
+		{
 			// Every problem is reported at once.
 			map[string]string{"BOOK_DEPTH": "0", "BOOK_THROTTLE_MS": "x", "SYMBOLS": "BTC.USD"},
 			[]string{"BOOK_DEPTH", "BOOK_THROTTLE_MS", "SYMBOLS"},
@@ -130,7 +144,8 @@ func equal(a, b config.Config) bool {
 		a.BookKeepalive == b.BookKeepalive &&
 		slices.Equal(a.Symbols, b.Symbols) && a.NATSURL == b.NATSURL &&
 		a.KrakenWSURL == b.KrakenWSURL && a.CoinbaseWSURL == b.CoinbaseWSURL &&
-		a.HTTPAddr == b.HTTPAddr && a.LogLevel == b.LogLevel
+		a.HTTPAddr == b.HTTPAddr && a.LogLevel == b.LogLevel &&
+		a.RecordFile == b.RecordFile && a.ReplayFile == b.ReplayFile && a.ReplaySpeed == b.ReplaySpeed
 }
 
 // TestEnvFile checks deploy/ingestor.env, the file `make run-ingestor` loads: it must list

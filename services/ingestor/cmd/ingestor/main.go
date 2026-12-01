@@ -35,6 +35,7 @@ import (
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/metrics"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/pipeline"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/publish"
+	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/recording"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/throttle"
 	"github.com/crestanigabriel/arbitrage-scanner/services/ingestor/internal/ws"
 )
@@ -149,10 +150,28 @@ func run(ctx context.Context, lookupEnv func(string) (string, bool), logOut io.W
 	}
 	publisher := publish.NewJetStream(js, js)
 
+	// RECORD_FILE: every connection records what it reads, for a later replay.
+	dialer := func(_ string, readLimit int64) exchange.Dialer { return ws.Dialer{ReadLimit: readLimit} }
+	if cfg.RecordFile != "" {
+		rec, closeRec, err := recording.Create(cfg.RecordFile, log)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := closeRec.Close(); err != nil {
+				log.Error("recording incomplete", "file", cfg.RecordFile, "error", err)
+			}
+		}()
+		log.InfoContext(ctx, "recording", "file", cfg.RecordFile)
+		dialer = func(ex string, readLimit int64) exchange.Dialer {
+			return exchange.WithRecording(ws.Dialer{ReadLimit: readLimit}, ex, rec, clk)
+		}
+	}
+
 	// One source per exchange, each with its own connection, reconnect backoff and metrics.
 	connector := func(ex, url string, readLimit int64) exchange.Connector {
 		backoff := exchange.NewBackoff(reconnectBase, reconnectMax, rand.N[time.Duration]) // jitter, not a security value
-		return exchange.NewReconnector(url, ws.Dialer{ReadLimit: readLimit}, clk, backoff, m.Reconnects(ex), log.With("exchange", ex))
+		return exchange.NewReconnector(url, dialer(ex, readLimit), clk, backoff, m.Reconnects(ex), log.With("exchange", ex))
 	}
 	krakenSource, err := kraken.New(kraken.Config{
 		Symbols:     cfg.Symbols,

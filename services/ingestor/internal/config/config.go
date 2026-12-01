@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"regexp"
 	"strconv"
@@ -25,6 +26,7 @@ const (
 	DefaultCoinbaseWSURL = "wss://advanced-trade-ws.coinbase.com"
 	DefaultHTTPAddr      = ":8080"
 	DefaultLogLevel      = "info"
+	DefaultReplaySpeed   = 1.0
 )
 
 // Environment variables read by Load.
@@ -38,13 +40,16 @@ const (
 	EnvCoinbaseWSURL   = "COINBASE_WS_URL"
 	EnvHTTPAddr        = "HTTP_ADDR"
 	EnvLogLevel        = "LOG_LEVEL"
+	EnvRecordFile      = "RECORD_FILE"
+	EnvReplayFile      = "REPLAY_FILE"
+	EnvReplaySpeed     = "REPLAY_SPEED"
 )
 
 // Variables lists every environment variable Load reads. deploy/ingestor.env documents each
 // of them, and a test keeps the two in step.
 var Variables = []string{
 	EnvSymbols, EnvBookDepth, EnvBookThrottleMS, EnvBookKeepaliveMS, EnvNATSURL, EnvKrakenWSURL,
-	EnvCoinbaseWSURL, EnvHTTPAddr, EnvLogLevel,
+	EnvCoinbaseWSURL, EnvHTTPAddr, EnvLogLevel, EnvRecordFile, EnvReplayFile, EnvReplaySpeed,
 }
 
 // Config is the validated configuration.
@@ -58,6 +63,14 @@ type Config struct {
 	CoinbaseWSURL string        // COINBASE_WS_URL
 	HTTPAddr      string        // HTTP_ADDR: listen address of /metrics and /healthz, e.g. ":8080"
 	LogLevel      slog.Level    // LOG_LEVEL: debug, info, warn or error
+	// RECORD_FILE: write every frame received from the exchanges to this NDJSON file (gzipped
+	// when it ends in .gz); empty records nothing.
+	RecordFile string
+	// REPLAY_FILE: read the exchanges' frames from this recording instead of connecting to them;
+	// empty streams live.
+	ReplayFile string
+	// REPLAY_SPEED: how much faster than recorded a replay runs, e.g. 2 or 0.5.
+	ReplaySpeed float64
 }
 
 // symbolPattern is a canonical BASE-QUOTE symbol: upper-case letters and digits, which are
@@ -129,6 +142,20 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			cfg.Symbols = append(cfg.Symbols, s)
 		}
 	}
+
+	cfg.RecordFile = get(EnvRecordFile, "")
+	cfg.ReplayFile = get(EnvReplayFile, "")
+	if cfg.RecordFile != "" && cfg.ReplayFile != "" {
+		errs = append(errs, errors.New("RECORD_FILE and REPLAY_FILE are both set: a replay can't be recorded"))
+	}
+	speed, err := strconv.ParseFloat(get(EnvReplaySpeed, strconv.FormatFloat(DefaultReplaySpeed, 'g', -1, 64)), 64)
+	switch {
+	case err != nil:
+		errs = append(errs, fmt.Errorf("REPLAY_SPEED: not a number: %w", err))
+	case !(speed > 0) || math.IsInf(speed, 0):
+		errs = append(errs, fmt.Errorf("REPLAY_SPEED: %v is not a positive number", speed))
+	}
+	cfg.ReplaySpeed = speed
 
 	if err := cfg.LogLevel.UnmarshalText([]byte(get(EnvLogLevel, DefaultLogLevel))); err != nil {
 		errs = append(errs, fmt.Errorf("LOG_LEVEL: %w", err))

@@ -22,3 +22,6 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Recordings of live feeds (`make record`): large, and kept out of git
+fixtures/recordings/live-*

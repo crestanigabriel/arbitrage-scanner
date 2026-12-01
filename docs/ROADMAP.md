@@ -237,7 +237,9 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] **Done when:** `make up` serves Grafana on `localhost:3000` with all three dashboards showing live data and logs; stopping the ingestor and `timescale` fires `ServiceDown`, `DetectorNoLiveBooks` and `DatabaseWriteFailing`, and starting them again clears every alert with nothing dropped.
 
 ### M8 — Record and replay
-- [ ] Ingestor `--record` writes raw frames as NDJSON. A `replay` adapter implements `MarketSource` from a file, at original or accelerated speed.
+- [ ] Record and replay raw exchange frames:
+  - [x] `RECORD_FILE` (env, like the rest of the ingestor's config, rather than a `--record` flag) writes every frame read from the exchanges as NDJSON, gzipped when the name ends in `.gz`, with a `connect` entry at the start of each connection. A `Dialer` decorator records, so the adapters don't know about it. `make record` records the live feeds (about 1 MB per minute gzipped for BTC-USD) into the gitignored `fixtures/recordings/live-*`.
+  - [ ] Replay a recording from a file, at original or accelerated speed.
 - [ ] A crafted fixture with known opportunities makes the demo and tests deterministic.
 - [ ] CI e2e job:
   1. compose up in replay mode

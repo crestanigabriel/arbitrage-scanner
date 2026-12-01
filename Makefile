@@ -29,6 +29,8 @@ COMPOSE  := docker compose -f deploy/docker-compose.yml
 # Environment files read by `make run-ingestor` and `make run-detector`. Variables already set
 # in the environment win.
 INGESTOR_ENV ?= deploy/ingestor.env
+# Where `make record` writes. Recordings of live feeds are large and gitignored.
+RECORDING ?= fixtures/recordings/live-$(shell date -u +%Y%m%dT%H%M%SZ).ndjson.gz
 DETECTOR_ENV ?= deploy/detector.env
 
 # Output of `make gen`. Never edit these by hand.
@@ -42,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector record gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -113,6 +115,9 @@ psql: ## Open psql on the local TimescaleDB
 
 run-ingestor: ## Run the ingestor locally with INGESTOR_ENV (default deploy/ingestor.env); needs NATS (`make up-deps`)
 	cd $(INGESTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(INGESTOR_ENV)) go run ./cmd/ingestor
+
+record: ## Run the ingestor live and record what the exchanges send to RECORDING, until Ctrl-C; needs `make up-deps`
+	RECORD_FILE=$(abspath $(RECORDING)) $(MAKE) run-ingestor
 
 run-detector: ## Run the detector locally with DETECTOR_ENV (default deploy/detector.env); needs `make up-deps` and the ingestor
 	cd $(DETECTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(DETECTOR_ENV)) uv run --locked detector
