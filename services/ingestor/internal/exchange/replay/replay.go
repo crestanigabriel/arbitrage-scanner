@@ -49,7 +49,11 @@ func NewTimeline(start, first, last time.Time, speed float64, gap time.Duration)
 	if last.Before(first) {
 		return Timeline{}, errors.New("replay: last entry before the first")
 	}
-	t := Timeline{start: start, first: first, gap: gap, speed: speed}
+	// Wall time only, no monotonic reading: the exchange times Rebase computes are wall times,
+	// compared with the wall times the services stamp on receipt. On the monotonic clock, frames
+	// would drift from them whenever the wall clock is adjusted (NTP, or a VM syncing its
+	// clock), and the replayed lag with them.
+	t := Timeline{start: start.Round(0), first: first, gap: gap, speed: speed}
 	t.length = t.scale(last.Sub(first))
 	return t, nil
 }

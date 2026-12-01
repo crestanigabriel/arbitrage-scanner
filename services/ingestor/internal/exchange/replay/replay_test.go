@@ -55,6 +55,15 @@ func TestTimeline(t *testing.T) {
 	if got := tl.Rebase(rec0.Add(9*time.Second), start.Add(27*time.Second)); !got.Equal(start.Add(26500 * time.Millisecond)) {
 		t.Errorf("Rebase() = +%v, want +26.5s", got.Sub(start))
 	}
+	// Dues are wall times: a timer armed with due.Sub(now) then fires at the wall time of due,
+	// even after the wall clock was adjusted.
+	monotonic, err := replay.NewTimeline(time.Now(), rec0, rec0.Add(time.Second), 1, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due := monotonic.Due(rec0, 0); strings.Contains(due.String(), " m=") {
+		t.Errorf("Due() = %v carries a monotonic clock reading", due)
+	}
 	if got := tl.Rebase(time.Time{}, start); !got.IsZero() {
 		t.Errorf("Rebase(zero) = %v, want zero", got)
 	}
