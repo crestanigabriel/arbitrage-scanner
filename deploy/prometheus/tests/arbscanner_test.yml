@@ -57,30 +57,34 @@ tests:
                 The ingestor has published no kraken BTC-USD book for
                 two minutes, keepalives included.
 
-  - name: DetectorNotReceivingBooks fires when no book arrives
+  - name: DetectorNoLiveBooks fires when no live book arrives
     interval: 15s
     input_series:
-      # Coinbase stops arriving at 1m; Kraken keeps going.
-      - series: 'books_received_total{job="detector", instance="detector:8081", exchange="coinbase", symbol="BTC-USD"}'
+      # Coinbase stops at 1m; Kraken keeps going. The received counter keeps rising with the
+      # books replayed on each resubscribe, and the alert ignores it.
+      - series: 'end_to_end_lag_seconds_count{job="detector", instance="detector:8081", kind="book", exchange="coinbase"}'
         values: "0+15x4 60x16"
-      - series: 'books_received_total{job="detector", instance="detector:8081", exchange="kraken", symbol="BTC-USD"}'
+      - series: 'end_to_end_lag_seconds_count{job="detector", instance="detector:8081", kind="trade", exchange="coinbase"}'
         values: "0+15x20"
+      - series: 'end_to_end_lag_seconds_count{job="detector", instance="detector:8081", kind="book", exchange="kraken"}'
+        values: "0+15x20"
+      - series: 'books_received_total{job="detector", instance="detector:8081", exchange="coinbase", symbol="BTC-USD"}'
+        values: "0+15x4 60+3x16"
     alert_rule_test:
       - eval_time: 2m30s # pending
-        alertname: DetectorNotReceivingBooks
+        alertname: DetectorNoLiveBooks
         exp_alerts: []
       - eval_time: 3m30s
-        alertname: DetectorNotReceivingBooks
+        alertname: DetectorNoLiveBooks
         exp_alerts:
           - exp_labels:
               severity: critical
               exchange: coinbase
-              symbol: BTC-USD
             exp_annotations:
-              summary: "Detector receives no coinbase BTC-USD books"
+              summary: "Detector gets no live coinbase books"
               description: >-
-                The detector has received no coinbase BTC-USD book for two
-                minutes, so every pair with it is stale.
+                No coinbase book with a new update has reached the detector for two
+                minutes, so every pair with coinbase is stale.
 
   - name: BookResyncsFrequent sums every reason and ignores occasional resyncs
     interval: 1m

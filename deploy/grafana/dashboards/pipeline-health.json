@@ -115,7 +115,8 @@
           "expr": "up{job=~\"ingestor|detector\"}",
           "legendFormat": "{{job}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -175,7 +176,7 @@
       },
       "id": 2,
       "gridPos": {
-        "h": 5,
+        "h": 6,
         "w": 6,
         "x": 0,
         "y": 1
@@ -184,7 +185,7 @@
     {
       "type": "stat",
       "title": "Books published /s",
-      "description": "OrderBooks the ingestor publishes, keepalives included.",
+      "description": "OrderBooks the ingestor publishes, keepalives included, over the last minute.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -195,10 +196,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(books_published_total{exchange=~\"$exchange\"}[$__rate_interval]))",
+          "expr": "sum(rate(books_published_total{exchange=~\"$exchange\"}[1m])) or vector(0)",
           "legendFormat": "published",
           "refId": "A",
-          "range": true
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -224,7 +226,7 @@
       "options": {
         "reduceOptions": {
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": "",
           "values": false
@@ -239,7 +241,7 @@
       },
       "id": 3,
       "gridPos": {
-        "h": 5,
+        "h": 6,
         "w": 4,
         "x": 6,
         "y": 1
@@ -248,7 +250,7 @@
     {
       "type": "stat",
       "title": "End-to-end lag p99",
-      "description": "From the exchange's timestamp to the detector, for books with a new update and for trades. Clock skew between the exchange and this host shifts it.",
+      "description": "Over the last minute, from the exchange's timestamp to the detector, for live books with a new update and for trades. Clock skew between the exchange and this host shifts it. Empty when nothing live arrives.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -259,10 +261,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(end_to_end_lag_seconds_bucket{exchange=~\"$exchange\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(end_to_end_lag_seconds_bucket{exchange=~\"$exchange\"}[1m]))) >= 0",
           "legendFormat": "p99",
           "refId": "A",
-          "range": true
+          "range": false,
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -295,7 +298,7 @@
       "options": {
         "reduceOptions": {
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "fields": "",
           "values": false
@@ -310,7 +313,7 @@
       },
       "id": 4,
       "gridPos": {
-        "h": 5,
+        "h": 6,
         "w": 4,
         "x": 10,
         "y": 1
@@ -330,7 +333,7 @@
         "alertName": "",
         "alertInstanceLabelFilter": "",
         "datasource": "Prometheus",
-        "showInstances": true,
+        "showInstances": false,
         "stateFilter": {
           "firing": true,
           "pending": true,
@@ -341,7 +344,7 @@
       },
       "id": 5,
       "gridPos": {
-        "h": 5,
+        "h": 6,
         "w": 10,
         "x": 14,
         "y": 1
@@ -357,7 +360,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 7
       }
     },
     {
@@ -377,7 +380,8 @@
           "expr": "sum by (exchange) (rate(updates_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}} updates",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -387,7 +391,8 @@
           "expr": "sum by (exchange) (rate(books_published_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}} published",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -421,7 +426,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 7
+        "y": 8
       }
     },
     {
@@ -441,7 +446,8 @@
           "expr": "sum by (exchange) (rate(trades_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -475,7 +481,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 7
+        "y": 8
       }
     },
     {
@@ -495,7 +501,8 @@
           "expr": "book_levels{exchange=~\"$exchange\"}",
           "legendFormat": "{{exchange}} {{side}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -512,7 +519,8 @@
               "type": "log",
               "log": 10
             }
-          }
+          },
+          "min": 1
         },
         "overrides": []
       },
@@ -532,7 +540,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 7
+        "y": 8
       }
     },
     {
@@ -552,7 +560,8 @@
           "expr": "sum by (exchange, reason) (increase(resyncs_total{exchange=~\"$exchange\"}[1m]))",
           "legendFormat": "{{exchange}} {{reason}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -593,7 +602,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 15
+        "y": 16
       }
     },
     {
@@ -613,7 +622,8 @@
           "expr": "sum by (exchange) (increase(reconnects_total{exchange=~\"$exchange\"}[1m]))",
           "legendFormat": "{{exchange}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -650,7 +660,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 15
+        "y": 16
       }
     },
     {
@@ -670,7 +680,8 @@
           "expr": "histogram_quantile(0.5, sum by (le, kind) (rate(publish_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{kind}} p50",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -680,7 +691,8 @@
           "expr": "histogram_quantile(0.99, sum by (le, kind) (rate(publish_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{kind}} p99",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -714,7 +726,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 15
+        "y": 16
       }
     },
     {
@@ -734,7 +746,8 @@
           "expr": "sum by (kind) (rate(publish_errors_total[$__rate_interval]))",
           "legendFormat": "{{kind}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -769,7 +782,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 15
+        "y": 16
       }
     },
     {
@@ -782,7 +795,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 24
       }
     },
     {
@@ -802,7 +815,8 @@
           "expr": "sum by (exchange) (rate(books_received_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}} books",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -812,7 +826,8 @@
           "expr": "sum by (exchange) (rate(trades_received_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}} trades",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -846,7 +861,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 24
+        "y": 25
       }
     },
     {
@@ -866,7 +881,8 @@
           "expr": "sum by (kind, reason) (rate(messages_dropped_total[$__rate_interval]))",
           "legendFormat": "dropped {{kind}}: {{reason}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -876,7 +892,8 @@
           "expr": "sum by (exchange) (rate(books_out_of_order_total{exchange=~\"$exchange\"}[$__rate_interval]))",
           "legendFormat": "{{exchange}} books out of order",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -911,7 +928,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 24
+        "y": 25
       }
     },
     {
@@ -931,7 +948,8 @@
           "expr": "sum by (buy_exchange, sell_exchange) (increase(opportunities_opened_total[1m]))",
           "legendFormat": "buy {{buy_exchange}}, sell {{sell_exchange}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -971,7 +989,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 24
+        "y": 25
       }
     },
     {
@@ -991,7 +1009,8 @@
           "expr": "histogram_quantile(0.5, sum by (le, kind, exchange) (rate(end_to_end_lag_seconds_bucket{exchange=~\"$exchange\"}[$__rate_interval])))",
           "legendFormat": "{{exchange}} {{kind}} p50",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -1001,7 +1020,8 @@
           "expr": "histogram_quantile(0.99, sum by (le, kind, exchange) (rate(end_to_end_lag_seconds_bucket{exchange=~\"$exchange\"}[$__rate_interval])))",
           "legendFormat": "{{exchange}} {{kind}} p99",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -1035,7 +1055,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 33
       }
     },
     {
@@ -1055,7 +1075,8 @@
           "expr": "histogram_quantile(0.5, sum by (le) (rate(detection_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p50",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -1065,7 +1086,8 @@
           "expr": "histogram_quantile(0.99, sum by (le) (rate(detection_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p99",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -1099,7 +1121,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 33
       }
     },
     {
@@ -1112,7 +1134,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 41
       }
     },
     {
@@ -1132,7 +1154,8 @@
           "expr": "sum by (table) (rate(db_rows_written_total[$__rate_interval]))",
           "legendFormat": "{{table}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -1166,7 +1189,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -1186,7 +1209,8 @@
           "expr": "sum by (table) (increase(db_write_errors_total[1m]))",
           "legendFormat": "{{table}} failed writes",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         },
         {
           "datasource": {
@@ -1196,7 +1220,8 @@
           "expr": "sum by (table) (increase(db_rows_dropped_total[1m]))",
           "legendFormat": "{{table}} dropped rows",
           "refId": "B",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -1233,7 +1258,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -1253,7 +1278,8 @@
           "expr": "histogram_quantile(0.99, sum by (le, table) (rate(db_write_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{table}}",
           "refId": "A",
-          "range": true
+          "range": true,
+          "instant": false
         }
       ],
       "fieldConfig": {
@@ -1287,7 +1313,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -1300,7 +1326,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 50
       }
     },
     {
@@ -1358,7 +1384,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 51
       }
     },
     {
@@ -1395,7 +1421,7 @@
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 57
       }
     }
   ]

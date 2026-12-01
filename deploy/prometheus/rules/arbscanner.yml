@@ -30,18 +30,22 @@ groups:
             The ingestor has published no {{ $labels.exchange }} {{ $labels.symbol }} book for
             two minutes, keepalives included.
 
-      # The same from the other end: the ingestor may publish while the detector receives nothing,
-      # through NATS trouble or a stuck consumer.
-      - alert: DetectorNotReceivingBooks
-        expr: sum by (exchange, symbol) (rate(books_received_total[1m])) == 0
+      # The same from the other end: the ingestor may publish while the detector gets nothing
+      # live, through NATS trouble or a stuck consumer. books_received_total can't tell: with no
+      # live book the detector resubscribes every 5 s and gets the last stored book of each
+      # subject again. The lag histogram counts only live books with a new exchange update, so
+      # a book that doesn't change for two minutes would fire this too: never the case for the
+      # BTC-USD books, but an illiquid symbol would need a longer `for`.
+      - alert: DetectorNoLiveBooks
+        expr: sum by (exchange) (rate(end_to_end_lag_seconds_count{kind="book"}[1m])) == 0
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "Detector receives no {{ $labels.exchange }} {{ $labels.symbol }} books"
+          summary: "Detector gets no live {{ $labels.exchange }} books"
           description: >-
-            The detector has received no {{ $labels.exchange }} {{ $labels.symbol }} book for two
-            minutes, so every pair with it is stale.
+            No {{ $labels.exchange }} book with a new update has reached the detector for two
+            minutes, so every pair with {{ $labels.exchange }} is stale.
 
       # A resync now and then is normal (a Coinbase sequence gap, a reconnect). Many in a row
       # mean the book can't stay in sync.
