@@ -1,0 +1,25 @@
+# Prometheus for the local stack. Compose serves it on localhost:9090.
+#
+# It scrapes the containers by their compose service names, so a service run from source with
+# `make run-ingestor` or `make run-detector` is not scraped: its target shows as down.
+
+global:
+  # Short, so the dashboards look live. Fine for two targets on one host.
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - rules/*.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: ingestor
+    static_configs:
+      - targets: ["ingestor:8080"]
+
+  - job_name: detector
+    static_configs:
+      - targets: ["detector:8081"]

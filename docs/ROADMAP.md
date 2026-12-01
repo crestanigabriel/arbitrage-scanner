@@ -220,7 +220,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] Integration tests with testcontainers-python against a real Timescale container. `tests/integration/` starts the TimescaleDB and dbmate images that compose uses (read from `docker-compose.yml`), applies `deploy/migrations/`, and checks the hypertables and policies, the upsert lifecycle with exact decimals, that a closed opportunity is final, closing abandoned ones, COPY into both hypertables, a CHECK constraint, and rolling every migration back and applying it again. They are marked `integration`: `make test` leaves them out, `make test-integration` and a CI job run them.
 
 ### M7 — Observability
-- [ ] Prometheus scrapes both services.
+- [x] Prometheus scrapes both services.
 - [ ] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
 - [ ] Grafana is provisioned as code:
   - [ ] datasources: Prometheus, Loki, Timescale
@@ -228,7 +228,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
   - [ ] dashboard "Market": live spreads per pair, from Timescale
   - [ ] dashboard "Opportunities": table, counts, duration distribution
   - [ ] a logs panel
-- [ ] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
+- [x] Optionally, a couple of alert rules (feed stale, resyncs from `resyncs_total`).
 
 ### M8 — Record and replay
 - [ ] Ingestor `--record` writes raw frames as NDJSON. A `replay` adapter implements `MarketSource` from a file, at original or accelerated speed.

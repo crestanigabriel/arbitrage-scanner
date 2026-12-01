@@ -42,7 +42,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -71,6 +71,12 @@ test-integration: ## Run the detector's integration tests against TimescaleDB in
 lint-proto: $(BUF) ## Lint and format-check the protobuf schema (buf)
 	$(BUF) lint
 	$(BUF) format --diff --exit-code
+
+# Runs each tool from the image deploy/docker-compose.yml pins, so it needs Docker but nothing
+# installed. Kept out of `lint`, which needs no Docker.
+lint-deploy: ## Check the observability config in Docker: Prometheus config, alert rule tests
+	$(COMPOSE) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+	$(COMPOSE) run --rm --no-deps --entrypoint promtool -w /etc/prometheus/tests prometheus test rules arbscanner_test.yml
 
 fmt: $(GOLANGCI_LINT) $(BUF) ## Auto-format Go, Python and protobuf code
 	cd $(INGESTOR) && $(GOLANGCI_LINT) fmt ./...

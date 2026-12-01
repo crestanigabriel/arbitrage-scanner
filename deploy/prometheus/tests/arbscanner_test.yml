@@ -1,0 +1,175 @@
+# Unit tests for rules/arbscanner.yml, run by `make lint-deploy` with `promtool test rules`. Each
+# alert has a case where it fires and one where it doesn't. They live outside rules/, which
+# Prometheus loads as rule files.
+
+rule_files:
+  - ../rules/arbscanner.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: ServiceDown fires after a minute without a scrape
+    interval: 15s
+    input_series:
+      - series: 'up{job="ingestor", instance="ingestor:8080"}'
+        values: "1 1 0x10"
+      - series: 'up{job="detector", instance="detector:8081"}'
+        values: "1x12"
+    alert_rule_test:
+      - eval_time: 45s # down for 15 s: pending
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ingestor
+              instance: ingestor:8080
+            exp_annotations:
+              summary: "ingestor is down"
+              description: "Prometheus has failed to scrape ingestor:8080 for over a minute."
+
+  - name: BookFeedStale fires when a book stops being published
+    interval: 15s
+    input_series:
+      # Kraken stops publishing at 2m; Coinbase keeps going.
+      - series: 'books_published_total{job="ingestor", instance="ingestor:8080", exchange="kraken", symbol="BTC-USD"}'
+        values: "0+15x8 120x20"
+      - series: 'books_published_total{job="ingestor", instance="ingestor:8080", exchange="coinbase", symbol="BTC-USD"}'
+        values: "0+15x28"
+    alert_rule_test:
+      - eval_time: 2m30s # the last minute still has a publish
+        alertname: BookFeedStale
+        exp_alerts: []
+      - eval_time: 4m30s
+        alertname: BookFeedStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ingestor
+              instance: ingestor:8080
+              exchange: kraken
+              symbol: BTC-USD
+            exp_annotations:
+              summary: "No kraken BTC-USD book published"
+              description: >-
+                The ingestor has published no kraken BTC-USD book for
+                two minutes, keepalives included.
+
+  - name: DetectorNotReceivingBooks fires when no book arrives
+    interval: 15s
+    input_series:
+      # Coinbase stops arriving at 1m; Kraken keeps going.
+      - series: 'books_received_total{job="detector", instance="detector:8081", exchange="coinbase", symbol="BTC-USD"}'
+        values: "0+15x4 60x16"
+      - series: 'books_received_total{job="detector", instance="detector:8081", exchange="kraken", symbol="BTC-USD"}'
+        values: "0+15x20"
+    alert_rule_test:
+      - eval_time: 2m30s # pending
+        alertname: DetectorNotReceivingBooks
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: DetectorNotReceivingBooks
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              exchange: coinbase
+              symbol: BTC-USD
+            exp_annotations:
+              summary: "Detector receives no coinbase BTC-USD books"
+              description: >-
+                The detector has received no coinbase BTC-USD book for two
+                minutes, so every pair with it is stale.
+
+  - name: BookResyncsFrequent sums every reason and ignores occasional resyncs
+    interval: 1m
+    input_series:
+      # Coinbase: a sequence gap every minute.
+      - series: 'resyncs_total{job="ingestor", instance="ingestor:8080", exchange="coinbase", symbol="BTC-USD", reason="sequence"}'
+        values: "0+1x30"
+      # Kraken: one checksum resync and one reconnect, then nothing.
+      - series: 'resyncs_total{job="ingestor", instance="ingestor:8080", exchange="kraken", symbol="BTC-USD", reason="checksum"}'
+        values: "0x5 1x25"
+      - series: 'resyncs_total{job="ingestor", instance="ingestor:8080", exchange="kraken", symbol="BTC-USD", reason="reconnect"}'
+        values: "0x8 1x22"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BookResyncsFrequent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              exchange: coinbase
+              symbol: BTC-USD
+            exp_annotations:
+              summary: "coinbase BTC-USD book keeps resyncing"
+              description: >-
+                coinbase BTC-USD went out of sync about
+                15 times in 15 minutes. See resyncs_total by reason.
+
+  - name: PublishErrors fires while publishes keep failing
+    interval: 15s
+    input_series:
+      - series: 'publish_errors_total{job="ingestor", instance="ingestor:8080", kind="trade"}'
+        values: "0 0 1+1x20"
+      - series: 'publish_errors_total{job="ingestor", instance="ingestor:8080", kind="book"}'
+        values: "0x22"
+    alert_rule_test:
+      - eval_time: 45s # pending
+        alertname: PublishErrors
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PublishErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              kind: trade
+            exp_annotations:
+              summary: "Ingestor fails to publish trade messages"
+              description: "JetStream has refused or timed out trade publishes for over a minute."
+
+  - name: DatabaseWriteFailing fires during an outage and clears after it
+    interval: 30s
+    input_series:
+      # A failed write every 30 s (the writer's longest backoff) until 1m30s, then none.
+      - series: 'db_write_errors_total{job="detector", instance="detector:8081", table="spread_samples"}'
+        values: "0 1 2 3 3x16"
+      - series: 'db_write_errors_total{job="detector", instance="detector:8081", table="opportunities"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: DatabaseWriteFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table: spread_samples
+            exp_annotations:
+              summary: "Detector can't write spread_samples"
+              description: >-
+                Writes to spread_samples have failed for over a minute. The rows are buffered,
+                up to 100,000 per table.
+      - eval_time: 6m
+        alertname: DatabaseWriteFailing
+        exp_alerts: []
+
+  - name: DatabaseRowsDropped fires on any drop
+    interval: 1m
+    input_series:
+      - series: 'db_rows_dropped_total{job="detector", instance="detector:8081", table="spread_samples"}'
+        values: "0 0 500 500x10"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DatabaseRowsDropped
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DatabaseRowsDropped
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              table: spread_samples
+            exp_annotations:
+              summary: "Detector dropped spread_samples rows"
+              description: "The write buffer of spread_samples is full and its oldest rows are dropped unwritten."
+      - eval_time: 10m
+        alertname: DatabaseRowsDropped
+        exp_alerts: []

@@ -1,0 +1,87 @@
+# Alert rules for the ingestor and the detector. There is no Alertmanager: firing alerts show on
+# Prometheus's /alerts page and in the "Pipeline health" dashboard's alert list.
+#
+# arbscanner_test.yml tests every rule: `make lint-deploy` runs `promtool test rules` on it.
+# Thresholds are starting points for a live BTC-USD feed, not tuned on months of data.
+
+groups:
+  - name: arbscanner
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"ingestor|detector"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus has failed to scrape {{ $labels.instance }} for over a minute."
+
+      # The ingestor publishes every in-sync book at least once a second (BOOK_KEEPALIVE_MS), even
+      # when it doesn't change, so no publish means a lost feed or a book stuck out of sync, never
+      # a quiet market.
+      - alert: BookFeedStale
+        expr: rate(books_published_total[1m]) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No {{ $labels.exchange }} {{ $labels.symbol }} book published"
+          description: >-
+            The ingestor has published no {{ $labels.exchange }} {{ $labels.symbol }} book for
+            two minutes, keepalives included.
+
+      # The same from the other end: the ingestor may publish while the detector receives nothing,
+      # through NATS trouble or a stuck consumer.
+      - alert: DetectorNotReceivingBooks
+        expr: sum by (exchange, symbol) (rate(books_received_total[1m])) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Detector receives no {{ $labels.exchange }} {{ $labels.symbol }} books"
+          description: >-
+            The detector has received no {{ $labels.exchange }} {{ $labels.symbol }} book for two
+            minutes, so every pair with it is stale.
+
+      # A resync now and then is normal (a Coinbase sequence gap, a reconnect). Many in a row
+      # mean the book can't stay in sync.
+      - alert: BookResyncsFrequent
+        expr: sum by (exchange, symbol) (increase(resyncs_total[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.exchange }} {{ $labels.symbol }} book keeps resyncing"
+          description: >-
+            {{ $labels.exchange }} {{ $labels.symbol }} went out of sync about
+            {{ $value | printf "%.0f" }} times in 15 minutes. See resyncs_total by reason.
+
+      - alert: PublishErrors
+        expr: sum by (kind) (increase(publish_errors_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ingestor fails to publish {{ $labels.kind }} messages"
+          description: "JetStream has refused or timed out {{ $labels.kind }} publishes for over a minute."
+
+      # A failed batch is retried with a backoff of at most 30 s, so during an outage the counter
+      # rises at least every 30 s and the 2m increase stays above zero.
+      - alert: DatabaseWriteFailing
+        expr: sum by (table) (increase(db_write_errors_total[2m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Detector can't write {{ $labels.table }}"
+          description: >-
+            Writes to {{ $labels.table }} have failed for over a minute. The rows are buffered,
+            up to 100,000 per table.
+
+      # The buffer of a table filled up, so rows are lost for good.
+      - alert: DatabaseRowsDropped
+        expr: sum by (table) (increase(db_rows_dropped_total[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Detector dropped {{ $labels.table }} rows"
+          description: "The write buffer of {{ $labels.table }} is full and its oldest rows are dropped unwritten."

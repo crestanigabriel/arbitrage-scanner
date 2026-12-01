@@ -104,6 +104,27 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Scrapes the ingestor and the detector, and evaluates the alert rules in prometheus/rules.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "9090:9090" # UI, /targets and /alerts
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   nats-data:
   timescale-data:
+  prometheus-data:
