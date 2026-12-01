@@ -44,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector record gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration lint-deploy fmt up up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -118,6 +118,9 @@ run-ingestor: ## Run the ingestor locally with INGESTOR_ENV (default deploy/inge
 
 record: ## Run the ingestor live and record what the exchanges send to RECORDING, until Ctrl-C; needs `make up-deps`
 	RECORD_FILE=$(abspath $(RECORDING)) $(MAKE) run-ingestor
+
+demo-fixture: ## Regenerate the demo recording, fixtures/recordings/demo.ndjson, from its scenario (Go test)
+	cd $(INGESTOR) && go test ./internal/exchange/replay -run TestDemoRecording -update
 
 run-detector: ## Run the detector locally with DETECTOR_ENV (default deploy/detector.env); needs `make up-deps` and the ingestor
 	cd $(DETECTOR) && sh $(CURDIR)/scripts/with-env.sh $(abspath $(DETECTOR_ENV)) uv run --locked detector

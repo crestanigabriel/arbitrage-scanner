@@ -1,0 +1,13 @@
+# The opportunities the demo recording (demo.ndjson) makes, with the detector's defaults: taker
+# fees kraken 40 and coinbase 60 bps, threshold 0 bps, notional 10000 USD. scripts/e2e-check.sh
+# waits until the opportunities table has each of them, closed, and fails if any is missing.
+#
+# Format: what `psql -tA` prints for buy_exchange, sell_exchange, close_reason, then
+# peak_net_bps and peak_gross_bps rounded to 4 places. Every peak fills the notional at the top
+# level of each book, so they were computed with the detector's own evaluate() on those prices:
+#   1. buy Coinbase at 100004.00, sell Kraken at 101595.0 (Kraken up 1600)
+#   2. buy Kraken at 100005.0, sell Coinbase at 101696.00 (Coinbase up 1700)
+#   3. buy Coinbase at 100004.00, sell Kraken at 101495.0 (Kraken up 1500)
+coinbase|kraken|below_threshold|58.1086|159.0936
+kraken|coinbase|insufficient_liquidity|67.8058|169.0915
+coinbase|kraken|stale|48.2084|149.0940
