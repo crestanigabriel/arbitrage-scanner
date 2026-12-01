@@ -60,6 +60,20 @@ echo "|---|--:|--:|"
 row "End-to-end lag" ms end_to_end_lag_seconds kind exchange
 row "JetStream publish" ms publish_duration_seconds kind
 row "Detection per book" us detection_duration_seconds
+
+# The lag is measured against the exchanges' clocks. A host clock behind theirs makes lags
+# negative, and a histogram counts those in its first bucket (5 ms), so the quantiles look fine.
+# The mean shows it: since the detector started, as rate() reads a falling _sum as a counter reset.
+skewed=$(query "sum by (kind, exchange) (end_to_end_lag_seconds_sum) / sum by (kind, exchange) (end_to_end_lag_seconds_count) < 0" kind exchange)
+if [ -n "$skewed" ]; then
+	echo
+	echo "Warning: the mean end-to-end lag is negative, so this host's clock is behind the exchanges' and"
+	echo "the lag quantiles above are not meaningful. Sync the clock (on WSL2: \`sudo hwclock -s\` or a"
+	echo "WSL restart) and measure again. Mean lag since the detector started:"
+	printf '%s\n' "$skewed" | while IFS="$tab" read -r labels v; do
+		printf '  %s: %s\n' "$labels" "$(fmt "$v" ms)"
+	done
+fi
 echo
 echo "| Throughput (per second) | Value |"
 echo "|---|--:|"
