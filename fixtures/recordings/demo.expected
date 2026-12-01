@@ -1,5 +1,5 @@
 # The opportunities the demo recording (demo.ndjson) makes, with the detector's defaults: taker
-# fees kraken 40 and coinbase 60 bps, threshold 0 bps, notional 10000 USD. scripts/e2e-check.sh
+# fees kraken 40 and coinbase 60 bps, threshold 0 bps, notional 10000 USD. scripts/e2e.sh
 # waits until the opportunities table has each of them, closed, and fails if any is missing.
 #
 # Format: what `psql -tA` prints for buy_exchange, sell_exchange, close_reason, then

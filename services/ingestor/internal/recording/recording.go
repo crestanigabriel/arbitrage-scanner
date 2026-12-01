@@ -5,8 +5,10 @@
 //	{"ts":"2026-12-01T10:00:00.2Z","exchange":"kraken","frame":{"channel":"heartbeat"}}
 //
 // A connect entry starts each connection, so a replay can redial where the recording did. A
-// frame entry holds one message exactly as received, timestamped on receipt. Frames are JSON for
-// every exchange spoken to; one that is not valid JSON is kept as a "text" string instead.
+// frame entry holds one message as received, timestamped on receipt. Frames are JSON for every
+// exchange spoken to, and are kept as compacted JSON: the same values and the same number text,
+// without the whitespace (and with <, > and & escaped). One that is not valid JSON is kept as a
+// "text" string instead, byte for byte.
 package recording
 
 import (

@@ -76,7 +76,8 @@ lag.
 
 A `MarketSource` decorator, `replay.Rebase`, makes replayed events look current:
 - Exchange timestamps move into the pass being replayed, so the end-to-end lag is the recorded
-  lag rather than the recording's age.
+  lag rather than the recording's age. Like every recorded duration it is divided by
+  `REPLAY_SPEED`: twice as fast halves it.
 - Trade ids get the pass number, or JetStream's 2-minute duplicate window would drop the next
   pass's trades.
 - The pass is the one the frames came from, which each exchange's replay `Dialer` reports, not
