@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"slices"
@@ -202,10 +203,14 @@ func Scan(r io.Reader) (Summary, error) {
 	return s, nil
 }
 
-// Create creates the recording file path, gzipped when it ends in .gz. Closing the returned
-// closer flushes the Writer and closes the file.
+// Create creates the recording file path, gzipped when it ends in .gz. It never overwrites a
+// file: an existing one may be another recording. Closing the returned closer flushes the
+// Writer and closes the file.
 func Create(path string, log *slog.Logger) (*Writer, io.Closer, error) {
-	f, err := os.Create(path) //nolint:gosec // the operator's own RECORD_FILE
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // the operator's own RECORD_FILE, readable like any file they create
+	if errors.Is(err, fs.ErrExist) {
+		return nil, nil, fmt.Errorf("recording: %s already exists, and a recording never overwrites a file", path)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("recording: %w", err)
 	}

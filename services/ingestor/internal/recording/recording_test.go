@@ -272,3 +272,16 @@ func TestTruncatedRecording(t *testing.T) {
 		t.Errorf("Scan() of a whole recording = %+v, %v; want it not truncated", s, err)
 	}
 }
+
+func TestCreateNeverOverwrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rec.ndjson")
+	if err := os.WriteFile(path, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := recording.Create(path, discard()); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("Create() of an existing file = %v, want an error", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "keep\n" { //nolint:gosec // the test's own temp file
+		t.Errorf("the existing file now holds %q, %v; want it untouched", b, err)
+	}
+}
