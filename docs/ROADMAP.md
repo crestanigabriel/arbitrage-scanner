@@ -221,7 +221,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 
 ### M7 — Observability
 - [x] Prometheus scrapes both services.
-- [ ] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
+- [x] Grafana Alloy ships container logs to Loki. Promtail is deprecated; Alloy replaces it.
 - [ ] Grafana is provisioned as code:
   - [ ] datasources: Prometheus, Loki, Timescale
   - [ ] dashboard "Pipeline health": update rates, reconnects, lag, errors

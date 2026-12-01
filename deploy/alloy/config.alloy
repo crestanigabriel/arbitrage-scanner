@@ -1,0 +1,66 @@
+// Grafana Alloy: ships the logs of this compose project's containers to Loki.
+//
+// Every line gets a `service` label (the compose service name). The ingestor and the detector
+// log JSON, so their lines also get a `level` label: debug, info, warn or error.
+
+// The containers of this compose project, found through the Docker socket.
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project=arbitrage-scanner"]
+	}
+}
+
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+
+	// The container name without Docker's leading slash.
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+loki.source.docker "containers" {
+	host             = "unix:///var/run/docker.sock"
+	targets          = discovery.relabel.containers.output
+	forward_to       = [loki.process.levels.receiver]
+	refresh_interval = "5s"
+}
+
+loki.process "levels" {
+	forward_to = [loki.write.local.receiver]
+
+	// Go's slog writes INFO and WARN, structlog writes info and warning: both become info and
+	// warn. Other containers' lines are not JSON and pass through unlabelled.
+	stage.match {
+		selector = "{service=~\"ingestor|detector\"}"
+
+		stage.json {
+			expressions = {level = "level"}
+		}
+
+		stage.template {
+			source   = "level"
+			template = "{{ $l := ToLower .Value }}{{ if eq $l \"warning\" }}warn{{ else }}{{ $l }}{{ end }}"
+		}
+
+		stage.labels {
+			values = {level = ""}
+		}
+	}
+}
+
+loki.write "local" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

@@ -124,7 +124,39 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Stores the logs Alloy ships. The image has no shell or HTTP client for a healthcheck.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    ports:
+      - "3100:3100" # push and query API
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+
+  # Tails every container of this project through the Docker socket and pushes to Loki.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      # Keeps how far each container's log was read, so a restart doesn't ship lines twice.
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports:
+      - "12345:12345" # UI: components and their health
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
 volumes:
   nats-data:
   timescale-data:
   prometheus-data:
+  loki-data:
+  alloy-data:
