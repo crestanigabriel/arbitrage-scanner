@@ -44,6 +44,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       compose: ${{ steps.filter.outputs.compose }}
       proto: ${{ steps.filter.outputs.proto }}
+      e2e: ${{ steps.filter.outputs.e2e }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -53,6 +54,7 @@ jobs:
             go:
               - 'services/ingestor/**'
               - 'fixtures/contracts/**'
+              - 'fixtures/recordings/**' # the demo recording's drift and replay test
               - 'deploy/ingestor.env' # read by a config test
               - 'Makefile'
               - '.github/workflows/ci.yml'
@@ -68,6 +70,14 @@ jobs:
               - 'deploy/**'
               - 'services/ingestor/**' # the images compose builds
               - 'services/detector/**'
+              - '.github/workflows/ci.yml'
+            e2e:
+              - 'services/ingestor/**'
+              - 'services/detector/**'
+              - 'deploy/**'
+              - 'fixtures/recordings/**'
+              - 'scripts/e2e.sh'
+              - 'Makefile'
               - '.github/workflows/ci.yml'
             proto:
               - 'proto/**'
@@ -179,3 +189,16 @@ jobs:
         run: make lint-deploy
       - name: Build the images
         run: docker compose -f deploy/docker-compose.yml build
+
+  e2e:
+    name: End-to-end (replay)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Builds the images, replays the demo recording through ingestor, NATS, detector and
+      # TimescaleDB, and waits for the opportunities in fixtures/recordings/demo.expected. The
+      # script prints the services' logs when it fails, and removes the stack either way.
+      - name: Replay the demo recording and check the stored opportunities
+        run: make e2e
