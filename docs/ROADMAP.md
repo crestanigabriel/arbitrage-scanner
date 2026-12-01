@@ -35,7 +35,9 @@ services/ingestor/                 Go module
   internal/gen/                    generated Protobuf code (`make gen`)
   internal/contract/               cross-language golden tests for the contracts
   internal/exchange/               MarketSource, Event, Conn/Dialer, Reconnector + Backoff, idle-timeout Conn
-  internal/exchange/{kraken,coinbase,replay}/   adapters implementing MarketSource
+  internal/exchange/{kraken,coinbase}/   adapters implementing MarketSource
+  internal/exchange/replay/        replay transport (Dialer/Conn) under the adapters, Timeline, Rebase
+  internal/recording/              NDJSON recordings of raw exchange frames
   internal/exchange/exchangetest/  scripted Conn and Dialer fakes for adapter tests
   internal/book/                   local order book, top-N view
   internal/decimal/                exact decimal text (parse, compare; no arithmetic)
@@ -63,7 +65,7 @@ deploy/
   migrations/                      plain SQL (dbmate)
   prometheus/  loki/  alloy/  grafana/{provisioning,dashboards}/
 fixtures/contracts/                Protobuf golden files read by both services' tests
-fixtures/recordings/               captured raw feeds for replay
+fixtures/recordings/               the generated demo recording and its expected opportunities; live captures (gitignored)
 docs/  ARCHITECTURE_PRINCIPLES.md, architecture.md, adr/
 scripts/                           commit message check, env file loader
 .githooks/                         commit-msg hook (`make hooks`)
@@ -244,6 +246,11 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 - [x] CI e2e job (`make e2e`, `scripts/e2e.sh`):
   1. compose up in replay mode: ingestor, NATS, detector, TimescaleDB, as a separate compose project with no published ports (`deploy/docker-compose.e2e.yml`), so it runs beside a dev stack and never touches its data
   2. check that the expected opportunities exist in Postgres: every row of `demo.expected`, closed for its reason with its exact peak. It passes in about 25 s, on the first pass.
+- [x] Found while verifying:
+  - [x] Every pass replays the same trades, so JetStream's 2-minute duplicate window would drop the next pass's as duplicates. `Rebase` adds the pass number to trade ids.
+  - [x] The replayed lag of a 25 ms recorded latency showed 8 ms. Replay waited on Go's monotonic clock while the rebased exchange timestamps are wall times, and WSL2 adjusts its wall clock. The timeline is anchored on wall time now.
+- [x] [ADR-003](adr/0003-record-and-replay.md) records the design: raw frames, replay at the transport, the shared timeline, rebasing, looping, and the generated demo.
+- [x] **Done when:** `make record` captures the live feeds and `REPLAY=… make up-replay` replays them with no checksum or sequence failure; `make up-replay` shows the demo's three opportunities with the real fees in Grafana, every pass, with a sub-100 ms lag; and `make e2e` passes locally and in CI.
 
 ### M9 — Portfolio polish
 - [ ] README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.

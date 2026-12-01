@@ -5,12 +5,13 @@ books of Kraken and Coinbase and publishes the top of each book (up to 100 level
 every trade to **NATS JetStream** as Protobuf. A **Python detector** finds arbitrage after fees
 and depth, and **Grafana** shows the pipeline and the opportunities.
 
-> **Status:** M7: the whole pipeline runs, its output is stored, and Grafana shows it. The Go
-> ingestor streams Kraken and Coinbase books and trades to JetStream. The Python detector reads
-> them, prices each pair at VWAP after taker fees, and stores opportunity lifecycles, per-second
-> spread samples and processing stats in TimescaleDB. Prometheus, Loki and Grafana show the
-> metrics, logs and data, with alert rules on top. Next is M8, record and replay. See the
-> [roadmap](docs/ROADMAP.md).
+> **Status:** M8: the whole pipeline runs live or on a recording. The Go ingestor streams Kraken
+> and Coinbase books and trades to JetStream, and can record them and replay them through the
+> same adapters. The Python detector reads them, prices each pair at VWAP after taker fees, and
+> stores opportunity lifecycles, per-second spread samples and processing stats in TimescaleDB.
+> Prometheus, Loki and Grafana show the metrics, logs and data, with alert rules on top. A crafted
+> recording makes the demo deterministic, and a CI job checks its opportunities end to end. Next
+> is M9, portfolio polish. See the [roadmap](docs/ROADMAP.md).
 
 ## Prerequisites
 
@@ -30,6 +31,7 @@ make lint test   # all linters and unit tests, as CI runs them
 make test-integration   # against TimescaleDB in Docker, also in CI
 make up          # build and start the local stack: NATS with JetStream, TimescaleDB, the ingestor, the detector,
                  # Prometheus, Loki, Alloy and Grafana
+make up-replay   # the same stack on the demo recording instead of the live exchanges
 make down        # stop it
 ```
 
@@ -54,8 +56,10 @@ curl localhost:8081/metrics    # detector metrics, listed below
 ```
 
 With real taker fees (40 bps on Kraken, 60 on Coinbase, at the lowest volume tier), a spread
-between them that pays is rare. To see the lifecycle at work, override the fees and the threshold
-for a demo:
+between them that pays is rare. `make up-replay` shows the lifecycle at work with those fees: the
+ingestor replays a crafted recording in which three opportunities open and close every 48 s (see
+[Record and replay](#record-and-replay)). On the live feeds, overriding the fees and the threshold
+does it too:
 
 ```sh
 TAKER_FEE_BPS=kraken:0,coinbase:0 THRESHOLD_BPS=-5 make up
@@ -115,6 +119,9 @@ misspelt name can't be ignored silently.
 | `COINBASE_WS_URL`  | `wss://advanced-trade-ws.coinbase.com` | Coinbase Advanced Trade WebSocket endpoint       |
 | `HTTP_ADDR`        | `:8080`                  | Listen address of `/metrics` and `/healthz`                    |
 | `LOG_LEVEL`        | `info`                   | `debug`, `info`, `warn` or `error`; logs are JSON on stderr     |
+| `RECORD_FILE`      | (none)                   | Record every frame received to this NDJSON file, gzipped if it ends in `.gz` |
+| `REPLAY_FILE`      | (none)                   | Replay this recording instead of connecting to the exchanges   |
+| `REPLAY_SPEED`     | `1`                      | How much faster than recorded a replay runs, e.g. `2` or `0.5` |
 
 Every symbol is streamed from both exchanges. On Coinbase, `BTC-USD` is the unified USD/USDC
 book: `-USDC` symbols are aliases of it and are rejected at startup, except USDT-USDC and
@@ -196,6 +203,50 @@ they move almost nothing. Apple M5 Pro, before and after that change:
 | load a whole snapshot           | 7.3 ms     | 7.0 ms (`Load`, sorted once) |
 | `Top(100)`                      | 1.8 µs     | 2.4 µs      |
 
+## Record and replay
+
+The ingestor can record what the exchanges send and replay it later
+(see [ADR-003](docs/adr/0003-record-and-replay.md)):
+
+```sh
+make up-deps
+make record                    # live, recording to fixtures/recordings/live-<UTC time>.ndjson.gz until Ctrl-C
+REPLAY=live-20261201T120000Z.ndjson.gz make up-replay   # the whole stack on it
+```
+
+A recording is NDJSON: one line per frame received, exactly as the exchange sent it, and a line
+where each connection starts. BTC-USD on both exchanges makes about 1 MB a minute gzipped; live
+recordings are gitignored.
+
+Replay happens below the exchange adapters: a replay `Dialer` serves each recorded connection,
+and the real Kraken and Coinbase adapters read it. So a replay runs the same checksums, sequence
+checks, resyncs and reconnects as a live feed, at the recorded pace (`REPLAY_SPEED` changes it),
+with both exchanges kept in step. It loops, 2 s after the end of each pass. Exchange timestamps
+are moved to the present, so the end-to-end lag is the recorded one, and trade ids get the pass
+number, so that JetStream doesn't drop the next pass's trades as duplicates.
+
+### The demo recording
+
+`make up-replay` replays `fixtures/recordings/demo.ndjson` by default. It is generated, not
+captured: a Go test (`make demo-fixture`) writes a 45 s BTC-USD pass for the real fees, and
+replays it through the adapters to check every book. Each pass:
+
+| Time | What happens | Opportunity |
+|------|--------------|-------------|
+| 8–14 s  | Kraken trades up to 1600 USD above Coinbase, then comes back | buy Coinbase, sell Kraken: peak 58.11 bps net, closes `below_threshold` |
+| 18–21 s | Coinbase trades up to 1700 USD above Kraken, then Kraken's asks thin out to 6000 USD | buy Kraken, sell Coinbase: peak 67.81 bps, closes `insufficient_liquidity` |
+| 28–37 s | Kraken trades 1500 USD up, then Coinbase skips a sequence number: the ingestor resets its book and reconnects | buy Coinbase, sell Kraken: peak 48.21 bps, closes `stale` |
+
+Every pass ends with a reconnect of both exchanges, and has the Coinbase gap, so
+`BookResyncsFrequent` fires in replay mode: Coinbase's after about 3 passes, Kraken's after 6.
+That is the recording's doing.
+
+`make e2e` checks the whole pipeline on it. It starts NATS, TimescaleDB, the ingestor and the
+detector on the demo recording as a compose project of its own, with no published ports, so it
+runs beside a dev stack. It waits until the `opportunities` table holds each opportunity listed in
+`fixtures/recordings/demo.expected`, closed for its reason with its exact peak (about 25 s), and
+then removes the project and its volumes. CI runs it.
+
 ## Observability
 
 `make up` also starts the observability stack, all configured in `deploy/`:
@@ -260,12 +311,16 @@ isn't scraped, and Alloy only ships container logs.
 | `lint-deploy`   | Check Prometheus config, alert rule tests, Alloy config and dashboards (in Docker) |
 | `fmt`           | Auto-format Go, Python and protobuf code                            |
 | `up`            | `docker compose up -d --wait --build` for `deploy/docker-compose.yml` |
+| `up-replay`     | The same on a recording (`REPLAY`, default the demo; `REPLAY_SPEED`) |
+| `e2e`           | Replay the demo through the pipeline and check the opportunities stored |
 | `up-deps`       | Start NATS and TimescaleDB and apply migrations, for `make run-*`   |
 | `down`          | Stop the local stack (volumes are kept)                             |
 | `migrate`       | Apply pending migrations from `deploy/migrations` with dbmate        |
 | `psql`          | Open `psql` on the local TimescaleDB                                |
 | `run-ingestor`  | Run the ingestor locally with `deploy/ingestor.env` (needs `make up-deps`) |
 | `run-detector`  | Run the detector locally with `deploy/detector.env` (needs `make up-deps` and the ingestor) |
+| `record`        | Run the ingestor live and record the exchanges' frames to `RECORDING` (needs `make up-deps`) |
+| `demo-fixture`  | Regenerate the demo recording from its scenario                     |
 | `gen`           | Regenerate Go and Python code from `proto/` (commit the result)     |
 | `breaking`      | `buf breaking` against `BREAKING_REF` (default `main`)              |
 | `tools`         | Install pinned tool binaries into `./bin`                           |
@@ -278,11 +333,12 @@ isn't scraped, and Alloy only ships container logs.
 proto/               Protobuf contracts shared by both services (see ADR-001)
 services/ingestor/   Go module: exchange adapters → maintained books + trades → NATS
 services/detector/   Python (uv): consumes books and trades, detects and tracks opportunities
-fixtures/            test data shared across services (Protobuf golden files)
-deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector, observability), env files, SQL migrations (dbmate),
-                     Prometheus config and alert rules, Loki, Alloy, Grafana provisioning and dashboards
+fixtures/            test data shared across services: Protobuf golden files, the demo recording and its expected opportunities
+deploy/              docker-compose (NATS, TimescaleDB, ingestor, detector, observability) and its replay and e2e overrides,
+                     env files, SQL migrations (dbmate), Prometheus config and alert rules, Loki, Alloy, Grafana provisioning
+                     and dashboards
 docs/                roadmap, architecture principles, ADRs
-scripts/             repo tooling (commit message check, env file loader for `make run-*`)
+scripts/             repo tooling (commit message check, env file loader for `make run-*`, the e2e check)
 .githooks/           git hooks, enabled with `make hooks`
 ```
 
