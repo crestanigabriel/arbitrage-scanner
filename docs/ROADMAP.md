@@ -85,8 +85,8 @@ Makefile       .github/workflows/ci.yml
 | M5 — Detector wiring and end-to-end flow | ✅ done |
 | M6 — Persistence (TimescaleDB) | ✅ done |
 | M7 — Observability | ✅ done |
-| M8 — Record and replay | ⏳ in progress |
-| M9 — Portfolio polish | ⬜ todo |
+| M8 — Record and replay | ✅ done |
+| M9 — Portfolio polish | ⏳ in progress |
 
 Each feature below is a checkbox, ticked in the same change that implements it. A milestone is
 done when every box, including its **Done when**, is ticked and the milestone has been reviewed.
