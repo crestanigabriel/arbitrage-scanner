@@ -44,7 +44,7 @@ RANGE ?= origin/main..HEAD
 # Git ref that `make breaking` compares the protobuf schema against.
 BREAKING_REF ?= main
 
-.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration bench lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
+.PHONY: help lint lint-go lint-py lint-proto test test-go test-py test-integration bench pipeline-stats lint-deploy fmt up up-replay e2e up-deps down migrate psql run-ingestor run-detector record demo-fixture gen breaking tools hooks check-commits
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -74,6 +74,9 @@ test-integration: ## Run the detector's integration tests against TimescaleDB in
 bench: ## Run the Go and Python micro-benchmarks
 	cd $(INGESTOR) && go test -run '^$$' -bench . -benchmem ./...
 	cd $(DETECTOR) && uv run --locked pytest tests/bench --benchmark-enable --benchmark-only --benchmark-columns=min,median,mean,rounds
+
+pipeline-stats: ## Print the stack's latency and throughput quantiles from Prometheus (WINDOW, default 10m); run on `make up`
+	sh scripts/pipeline-stats.sh
 
 lint-proto: $(BUF) ## Lint and format-check the protobuf schema (buf)
 	$(BUF) lint
