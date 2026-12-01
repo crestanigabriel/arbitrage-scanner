@@ -66,7 +66,7 @@ deploy/
   prometheus/  loki/  alloy/  grafana/{provisioning,dashboards}/
 fixtures/contracts/                Protobuf golden files read by both services' tests
 fixtures/recordings/               the generated demo recording and its expected opportunities; live captures (gitignored)
-docs/  ARCHITECTURE_PRINCIPLES.md, architecture.md, adr/
+docs/  ARCHITECTURE_PRINCIPLES.md, architecture.md, adr/, images/ (README screenshots, `make screenshots`)
 scripts/                           commit message check, env file loader
 .githooks/                         commit-msg hook (`make hooks`)
 bin/                               pinned tool binaries, downloaded by make (gitignored)
@@ -259,7 +259,7 @@ done when every box, including its **Done when**, is ticked and the milestone ha
 
 ### M9 — Portfolio polish
 - [ ] README: pitch, mermaid architecture diagram, quickstart (`make up` → Grafana URL), screenshots/GIF, design decisions.
-- [ ] `docs/architecture.md` and ADRs (opportunity lifecycle, DI approach; ADR-001 already covers Protobuf and the throttled top-N book).
+- [x] `docs/architecture.md` (overview and sequence diagrams, both services' packages, streams, timestamps, tables, failure handling, testing, an ADR index) and ADRs: [ADR-004](adr/0004-opportunity-lifecycle.md) (opportunity lifecycle) and [ADR-005](adr/0005-dependency-injection.md) (DI approach). ADR-001 already covers Protobuf and the throttled top-N book.
 - [ ] CI badges; benchmark results; "what I'd do next" section.
   - [x] `make bench`: Go benchmarks of the Kraken checksum, decimal parsing and the throttle, next to the book's; Python benchmarks (pytest-benchmark) of decoding a book, the VWAP walk, and a scan with its tracking. `make test` runs the Python ones once, untimed, so they can't rot.
   - [x] `make pipeline-stats`: p50/p99 of the end-to-end lag, JetStream publish latency and detection time per book, and the throughput, from the stack's Prometheus. Measured on the live feeds: on a recording the lag is the recorded one.
